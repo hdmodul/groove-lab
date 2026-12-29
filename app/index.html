@@ -68,6 +68,7 @@ addEventListener('load',()=>s.register('sw.js',{updateViaCache:'none'}).catch(()
           <p class="secname" id="secName"></p>
           <p class="secnext" id="secNext"></p>
         </div>
+        <button type="button" class="sigbtn" id="bSig" hidden></button>
         <div class="now-pos">
           <b id="barBeat">&nbsp;</b>
           <span id="barWord" data-t="barWord"></span>
@@ -239,7 +240,7 @@ addEventListener('load',()=>s.register('sw.js',{updateViaCache:'none'}).catch(()
   </div>
   <div id="fixMore" hidden>
     <div class="pins" id="pinList" hidden></div>
-    <div class="field" id="fixMeter" role="group" data-al="timeSig"><span data-t="timeSig"></span><div class="seg five" id="fixMeterSeg"></div></div>
+    <button type="button" class="btn wide" id="fixMeter"></button>
     <p class="note" data-t="halfHint"></p>
     <div class="row two">
       <button type="button" class="btn" id="bHalf" aria-pressed="false" data-t="halfTime"></button>
@@ -255,6 +256,30 @@ addEventListener('load',()=>s.register('sw.js',{updateViaCache:'none'}).catch(()
       <button type="button" class="btn primary" id="bTapUse" data-t="tapUse"></button>
       <button type="button" class="btn" id="bTapCancel" data-t="cancel"></button>
     </div>
+  </div>
+</dialog>
+
+<dialog class="sheet" id="dMeter" aria-labelledby="hMeter">
+  <header><h2 id="hMeter" data-t="meterTitle"></h2><button type="button" class="btn" data-close data-t="done"></button></header>
+  <div class="sheetbody">
+    <div class="conductor" id="meterStrip" role="group" data-al="meterStrip"></div>
+    <div class="field"><span data-t="meterFor"></span><div class="seg" id="meterScope" role="group" data-al="meterFor"></div></div>
+    <div class="row meterplace" id="meterPlace" hidden>
+      <button type="button" class="btn icon" id="bMeterBack" data-al="meterBack"><svg aria-hidden="true"><use href="#i-left"/></svg></button>
+      <button type="button" class="btn icon" id="bMeterPlay"></button>
+      <button type="button" class="btn icon" id="bMeterOn" data-al="meterOn"><svg aria-hidden="true"><use href="#i-right"/></svg></button>
+      <span><b id="meterAt"></b><small data-t="meterPlaceHint"></small></span>
+    </div>
+    <div class="sigs" id="meterSigs" role="group" data-al="meterTitle"></div>
+    <div class="row meterown" id="meterOwn" hidden></div>
+    <div class="box doubt" id="meterHint" hidden></div>
+    <div class="field" id="meterGroups" hidden><span data-t="meterAccents"></span><div class="seg" id="meterGroupSeg" role="group" data-al="meterAccents"></div></div>
+    <p class="note warn" id="meterMsg" role="status"></p>
+    <div class="row two">
+      <button type="button" class="btn" id="bMeterUndo"><svg aria-hidden="true"><use href="#i-undo"/></svg><span data-t="undo"></span></button>
+      <button type="button" class="btn" id="bMeterHeard" data-t="meterHeard"></button>
+    </div>
+    <p class="note" data-t="meterNote"></p>
   </div>
 </dialog>
 

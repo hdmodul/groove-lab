@@ -809,3 +809,45 @@ dialog::backdrop { background: rgba(6, 14, 28, 0.55); }
 }
 @media (orientation: landscape) and (max-width: 639px) { .app.stage .stagetools [data-tool="count"] svg, .app.stage .stagetools [data-tool="fix"] svg { display: none; } }
 @media (max-height: 339px) { .app.stage .play svg { width: 36px; height: 36px; } }
+
+/* Time signatures: the number beside the count, and the parts as a ruler. */
+.sigbtn { flex: none; min-width: 52px; min-height: 48px; padding: 0 8px; border: 2px solid var(--edge); border-radius: var(--r); background: var(--surface); font-family: var(--f-num); font-weight: 700; font-size: 22px; }
+.partsig { min-width: 56px; padding: 4px 8px; font-family: var(--f-num); font-weight: 700; }
+.conductor { display: flex; gap: 3px; overflow-x: auto; padding: 2px 2px 6px; scrollbar-width: thin; }
+.lane { --sec: var(--sec-intro); position: relative; flex: 1 1 0; min-width: 92px; padding: 0; border: 0; border-radius: var(--r); background: none; text-align: left; }
+.lane .flags { position: relative; display: block; height: 30px; }
+.lane .flags em { position: absolute; bottom: 4px; padding: 1px 7px 1px 8px; border-left: 4px solid var(--ink); border-radius: 0 6px 6px 0; background: var(--ink); color: var(--bg); font: 700 16px/1.25 var(--f-num); font-style: normal; white-space: nowrap; }
+.lane .tile { display: grid; align-content: center; min-height: 54px; padding: 8px 8px 4px; border: 2px solid transparent; border-radius: 9px; background: color-mix(in srgb, var(--sec) var(--tint), var(--surface)); box-shadow: inset 0 5px 0 var(--sec); }
+.lane .tile b { font: 700 17px/1.15 var(--f-num); white-space: nowrap; }
+.lane .tile small { font-size: 13px; color: var(--muted); white-space: nowrap; }
+.lane.sel .tile { border-color: var(--ink); border-width: 3px; }
+.lane .speed { display: block; min-height: 20px; padding: 3px 4px 0; font-size: 14px; font-weight: 600; color: var(--muted); }
+.lane > i { position: absolute; top: 28px; bottom: 20px; width: 4px; margin-left: -2px; border-radius: 2px; background: var(--orange); box-shadow: 0 0 0 1px var(--ink); pointer-events: none; }
+.sigs { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 6px; }
+.sigs button { min-height: 52px; border: 2px solid var(--edge); border-radius: var(--r); background: var(--surface); font: 700 20px var(--f-num); }
+.sigs button[aria-pressed="true"] { background: var(--blue); border-color: var(--blue); color: var(--on-blue); }
+.meterplace { align-items: center; }
+.meterplace span { display: grid; min-width: 0; padding-left: 4px; }
+.meterplace small { color: var(--muted); font-size: 14px; }
+.meterown { align-items: center; flex-wrap: wrap; }
+.meterown b { min-width: 60px; text-align: center; font: 700 24px var(--f-num); }
+/* Pads of an uneven bar: the first of each accent is framed, the ones between are light. */
+.pad.light { border-style: dashed; border-color: var(--hair); font-weight: 600; }
+.pads.many { gap: 3px; }
+.pads.many .pad { font-size: 24px; }
+.pads.two { grid-auto-flow: row; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: 4px; }
+.pads.two .pad { font-size: 22px; line-height: 1; min-height: 0; border-radius: 8px; }
+.pads.two .pad, .pads.two .pad.one { padding: 0; }
+@media (max-height: 599px) { .pads.two .pad { font-size: 17px; border-width: 2px; } }
+.pads.two .pad.one::before { display: none; }
+/* Held sideways the card is low: the frame is drawn smaller, what a finger hits is not. */
+@media (max-height: 480px) {
+  .sigbtn { position: relative; border-color: transparent; background: none; margin: -8px 0; }
+  .sigbtn::before { content: ''; position: absolute; inset: 5px -2px; z-index: -1; border: 2px solid var(--edge); border-radius: 10px; background: var(--surface); }
+  .now { isolation: isolate; }
+}
+@media (max-width: 400px) { .now { gap: 8px; } .sigbtn { min-width: 46px; padding: 0 4px; font-size: 19px; } .now-pos { min-width: 0; } }
+/* On a phone the part's name has a line of its own. */
+@media (max-width: 480px) { .parthead { flex-wrap: wrap; } .parthead select { flex: 1 1 100%; } .parthead .bars { flex: 1 1 0; } }
+.meterown .primary { flex: 1 1 100%; }
+@media (min-width: 480px) { .meterown .primary { flex: 0 0 auto; } }

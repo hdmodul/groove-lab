@@ -470,13 +470,13 @@
     }
     return out;
   }
-  function smoothPulse(times, pinned) {
+  function smoothPulse(times, pinned, edge = () => false) {
     const off = (i) => times[i] - (times[i - 1] + times[i + 1]) / 2;
     for (let pass = 0; pass < 4; pass++) {
       let moved = false;
       for (let i = 1; i + 1 < times.length; i++) {
         const d = off(i);
-        if (Math.abs(d) <= AGREE) continue;
+        if (Math.abs(d) <= AGREE || edge(i)) continue;
         if (!pinned(i)) {
           times[i] = times[i] - d;
           moved = true;
@@ -485,7 +485,7 @@
         for (const side of [-1, 1])
           for (let k = 1; k <= 4; k++) {
             const j = i + side * k;
-            if (j < 0 || j >= times.length || pinned(j)) break;
+            if (j < 0 || j >= times.length || pinned(j) || edge(j)) break;
             times[j] = times[j] + d * (1 - k / 5);
             moved = true;
           }
@@ -625,6 +625,683 @@
     return out;
   }
 
+  // src/beatmap/fixes.ts
+  var median = (a) => {
+    const s = [...a].sort((x, y) => x - y);
+    return s.length ? s[s.length >> 1] : 0;
+  };
+  function periodAt(map, t2) {
+    if (map.beats.length < 2) return 0.5;
+    const i = Math.max(0, Math.min(map.beats.length - 2, beatAt(map, t2) - map.first));
+    const from = Math.max(0, i - 4);
+    const to = Math.min(map.beats.length - 1, i + 5);
+    return (map.beats[to] - map.beats[from]) / (to - from);
+  }
+  function beatNumberFor(a, map, pins, t2) {
+    let near;
+    for (const p of pins) if (!near || Math.abs(p.t - t2) < Math.abs(near.t - t2)) near = p;
+    if (!near || followsTempo(a)) return nearestBeat(map, t2);
+    return near.beat + countBeats(near.t, t2, periodAt(map, near.t), clearHits(a));
+  }
+  function compatible(pins, added, period2) {
+    return pins.filter((p) => {
+      const beats = added.beat - p.beat;
+      const secs = added.t - p.t;
+      if (beats === 0 || secs === 0 || beats > 0 !== secs > 0) return false;
+      const each = secs / beats;
+      return each > period2 * 0.7 && each < period2 * 1.45;
+    });
+  }
+  var SAME_BEAT = 0.025;
+  var MAGNET = 0.07;
+  var onHit = (hits, t2, within) => {
+    const h2 = hits[firstOnset(hits, t2 - within)];
+    return !!h2 && h2.t <= t2 + within;
+  };
+  function localOnly(a, map, pin) {
+    const by = pin.t - timeOfBeat(map, pin.beat);
+    if (Math.abs(by) <= MAGNET) return false;
+    const hits = clearHits(a);
+    const held5 = (shift) => map.beats.filter((b) => onHit(hits, b + shift, 0.03)).length;
+    const now = held5(0);
+    return now > map.beats.length / 2 && held5(by) < 0.7 * now;
+  }
+  function movedElsewhere(before, after, t2) {
+    if (!before.found || !after.found) return false;
+    const far = periodAt(after, t2) * after.bpb * 4;
+    const at = (m, ns) => ns.map((n) => timeOfBeat(m, n)).filter((x) => Math.abs(x - t2) > far);
+    const gone = (a, b) => {
+      let j = 0;
+      return a.filter((x) => {
+        while (j + 1 < b.length && Math.abs(b[j + 1] - x) <= Math.abs(b[j] - x)) j++;
+        return !(Math.abs((b[j] ?? Infinity) - x) <= 0.03);
+      }).length;
+    };
+    const all = (m) => m.beats.map((_, i) => m.first + i);
+    const bars = (m) => m.bars.map((b) => b.beat);
+    return gone(at(before, all(before)), after.beats) >= 4 || gone(at(before, bars(before)), bars(after).map((n) => timeOfBeat(after, n))) >= 2;
+  }
+  function setOne(raw, fixes, t2, magnet = true) {
+    const a = metered(raw, fixes);
+    if (a.beats.length < 2 && fixes.period === void 0) return { fixes, beat: 0 };
+    const current = applyFixes(a, fixes);
+    const period2 = periodAt(current, t2);
+    const bpb = current.bpb;
+    const rest = current.pins.filter((p) => Math.abs(p.t - t2) > period2 * bpb * 1.2);
+    const map = rest.length === current.pins.length ? current : applyFixes(a, { ...fixes, anchors: rest });
+    let plain2;
+    const found = () => plain2 ??= applyFixes(a, { ...fixes, anchors: [] });
+    let n = beatNumberFor(a, map, rest, t2);
+    const trusted = followsTempo(a) && fixes.period === void 0;
+    if (trusted && magnet) {
+      const grid = timeOfBeat(map, n);
+      const off2 = Math.abs(grid - t2);
+      const sure = (a.beatConf[n - map.first] ?? 0) >= 0.85;
+      if (off2 < SAME_BEAT || off2 < MAGNET && (sure || !onHit(clearHits(a), t2, 5e-3))) t2 = grid;
+    }
+    let one;
+    for (const p of rest) if (p.one && (!one || Math.abs(p.t - t2) < Math.abs(one.t - t2))) one = p;
+    const lost = () => countRuns(a).some(([from]) => from > Math.min(one.beat, n) && from <= Math.max(one.beat, n));
+    if (one && !(trusted && (a.bars.some((b) => b.bpb !== a.bars[0].bpb) || lost()))) {
+      const down = one.beat + Math.round((n - one.beat) / bpb) * bpb;
+      if (Math.abs(down - n) === 1) n = down;
+    }
+    const off = t2 - timeOfBeat(map, n);
+    if (trusted && Math.abs(off) > 0.35 * period2) {
+      const other = n + Math.sign(off);
+      const side = rest.map((p) => p.t - timeOfBeat(found(), p.beat)).find((d) => Math.abs(d) > 0.35 * period2);
+      if (side !== void 0 && Math.sign(t2 - timeOfBeat(map, other)) === Math.sign(side)) n = other;
+    }
+    if (trusted && localOnly(a, map, { beat: n, t: t2 }) && !map.bars.some((b) => b.beat === n)) {
+      const bar = map.bars.find((b) => Math.abs(b.beat - n) === 1 && Math.abs(timeOfBeat(map, b.beat) - t2) < 0.75 * period2);
+      if (bar) n = bar.beat;
+    }
+    const pin = { beat: n, t: t2, one: true };
+    const kept2 = compatible(rest, pin, period2);
+    const out = { fixes: { ...fixes, anchors: cleanAnchors([...kept2, pin]) }, beat: n };
+    const odd = oddness(a, fixes, kept2, pin, rest.length - kept2.length);
+    return odd ? { ...out, odd } : out;
+  }
+  function oddness(a, fixes, pins, added, dropped) {
+    const found = applyFixes(a, { ...fixes, anchors: [] });
+    const usual = periodAt(found, added.t);
+    let worst = 0;
+    const before = [...pins].reverse().find((p) => p.beat < added.beat);
+    const after = pins.find((p) => p.beat > added.beat);
+    for (const p of [before, after]) {
+      if (!p) continue;
+      const each = (added.t - p.t) / (added.beat - p.beat);
+      const percent = (usual / each - 1) * 100;
+      if (Math.abs(percent) > Math.abs(worst)) worst = percent;
+    }
+    return dropped > 0 || Math.abs(worst) > 10 ? { percent: Math.round(worst), dropped } : null;
+  }
+  function runOf(pins, beat) {
+    const i = pins.findIndex((p) => p.beat === beat);
+    const out = /* @__PURE__ */ new Set();
+    if (i < 0) return out;
+    const tapped = (k) => pins[k]?.tap !== void 0;
+    out.add(beat);
+    if (!tapped(i)) return out;
+    for (let k = i - 1; tapped(k) && pins[k + 1].beat - pins[k].beat <= 4; k--) out.add(pins[k].beat);
+    for (let k = i + 1; tapped(k) && pins[k].beat - pins[k - 1].beat <= 4; k++) out.add(pins[k].beat);
+    return out;
+  }
+  function nudge(a, fixes, delta, t2, pinBeat) {
+    const map = applyFixes(a, fixes);
+    if (!map.found) return { fixes, beat: 0 };
+    let pins = map.pins;
+    if (!pins.length && followsTempo(a) && fixes.period === void 0) {
+      const slide = Math.round(((fixes.slide ?? 0) + delta) * 1e3) / 1e3;
+      const out = { ...fixes, slide };
+      if (!slide) delete out.slide;
+      return { fixes: out, beat: nearestBeat(map, t2) };
+    }
+    if (!pins.length) {
+      const n = nearestBeat(map, t2);
+      return { fixes: { ...fixes, anchors: [{ beat: n, t: timeOfBeat(map, n) + delta }] }, beat: n };
+    }
+    let target = pins.find((p) => p.beat === pinBeat);
+    if (!target) {
+      for (const p of pins) if (!target || Math.abs(p.t - t2) < Math.abs(target.t - t2)) target = p;
+    }
+    const move = runOf(pins, target.beat);
+    pins = pins.map((p) => move.has(p.beat) ? { ...p, t: p.t + delta } : p);
+    return { fixes: { ...fixes, anchors: cleanAnchors(pins) }, beat: target.beat };
+  }
+  function removePin(fixes, beat) {
+    const run2 = runOf(cleanAnchors(fixes.anchors), beat);
+    return { ...fixes, anchors: fixes.anchors.filter((p) => !run2.has(p.beat)) };
+  }
+  function setFactor(a, fixes, factor) {
+    if (fixes.meters) {
+      if (factor === factorOf(fixes)) return fixes;
+      const under = setFactor(a, fixes.under ?? { anchors: [], factor: 1 }, factor);
+      const out2 = { ...fixes, under };
+      if (isEmptyFixes(under)) delete out2.under;
+      return carried(a, applyFixes(a, fixes), fixes, out2);
+    }
+    if (factor === fixes.factor) return fixes;
+    const parity = halfParity(a);
+    let convert;
+    let period2 = fixes.period;
+    if (period2 !== void 0) {
+      const ratio = factor / fixes.factor;
+      convert = (n) => Math.round(n * ratio);
+      period2 = period2 / ratio;
+    } else convert = (n) => toFactor(fromFactor(n, fixes.factor, parity), factor, parity);
+    const anchors = cleanAnchors(fixes.anchors.map((p) => ({ ...p, beat: convert(p.beat) })));
+    const sections = fixes.sections?.map((s) => ({ ...s, startBeat: convert(s.startBeat), endBeat: convert(s.endBeat) }));
+    const out = { ...fixes, factor, anchors };
+    if (sections) out.sections = sections;
+    if (period2 !== void 0) out.period = period2;
+    return out;
+  }
+  function setBpb(fixes, bpb, detected) {
+    const out = { ...fixes };
+    if (bpb === detected) delete out.bpb;
+    else out.bpb = bpb;
+    return out;
+  }
+  function tappedBeats(map, times, tapped) {
+    const n0 = nearestBeat(map, times[0]);
+    const off = times[0] - timeOfBeat(map, n0);
+    const out = times.map((t2) => nearestBeat(map, t2 - off));
+    const steps = out.slice(1).map((n, i) => timeOfBeat(map, n) - timeOfBeat(map, out[i]));
+    const fits = steps.every((s, i) => s > 0 && Math.abs(s / (times[i + 1] - times[i]) - 1) < 0.25);
+    return fits && Math.abs(median(steps) / tapped - 1) <= 0.06 ? out : null;
+  }
+  function tapAlong(raw, fixes, rawTaps, magnet = true) {
+    const a = metered(raw, fixes);
+    const taps = [...rawTaps].sort((x, y) => x - y).filter((t2, i, all) => i === 0 || t2 - all[i - 1] > 0.2);
+    if (taps.length < 4) return null;
+    const offsets2 = [];
+    for (const t2 of taps) {
+      const hit = snapToHit(t2 - 0.05, clearHits(a), 0.14);
+      if (hit !== t2 - 0.05) offsets2.push(t2 - hit);
+    }
+    const delay = offsets2.length >= taps.length / 2 ? Math.max(-0.05, Math.min(0.18, median(offsets2))) : 0.04;
+    const times = taps.map((t2) => magnet ? snapToHit(t2 - delay, clearHits(a), 0.07) : t2 - delay);
+    const gaps = times.slice(1).map((t2, i) => t2 - times[i]);
+    const tapped = median(gaps);
+    if (!(tapped > 0.2 && tapped < 2)) return null;
+    const map = applyFixes(a, fixes);
+    const steps = gaps.map((g) => Math.max(1, Math.round(g / tapped)));
+    const firstT = times[0];
+    const lastT = times[times.length - 1];
+    const detected = map.found ? periodAt(map, (firstT + lastT) / 2) : 0;
+    const per = map.bars[Math.max(0, barIndexOf(map, nearestBeat(map, (firstT + lastT) / 2)))]?.per ?? 1;
+    const each = [1, per].find((k) => Math.abs(tapped / (detected * k) - 1) <= 0.06);
+    const crossing = map.found && fixes.meters ? tappedBeats(map, times, tapped) : null;
+    const regrid = !map.found || each === void 0 && !crossing;
+    let n;
+    if (regrid) n = Math.max(0, Math.round((firstT - (a.beats[0] ?? 0)) / tapped));
+    else {
+      const rest = map.pins.filter((p) => p.t < firstT - tapped || p.t > lastT + tapped);
+      n = beatNumberFor(a, map, rest, firstT);
+    }
+    const beatNumbers = [n];
+    if (crossing && !regrid) for (const b of crossing.slice(1)) beatNumbers.push(n + b - crossing[0]);
+    else for (const s of steps) beatNumbers.push(beatNumbers[beatNumbers.length - 1] + s * (each ?? 1));
+    const added = times.map((t2, i) => ({
+      beat: beatNumbers[i],
+      t: t2,
+      ...i > 0 && i < times.length - 1 ? { tap: true } : {}
+    }));
+    added[0].tap = false;
+    added[added.length - 1].tap = false;
+    if (!regrid) {
+      const span = [added[0], added[added.length - 1]];
+      const keep = map.pins.filter(
+        (p) => p.t < firstT - tapped * 0.6 && p.beat < span[0].beat || p.t > lastT + tapped * 0.6 && p.beat > span[1].beat
+      );
+      return { fixes: { ...fixes, anchors: cleanAnchors([...keep, ...added]) }, delay, used: times.length };
+    }
+    const where = map.found ? positionAt(map, firstT + tapped * 0.3) : void 0;
+    const bpb = map.bpb;
+    const toFirstOne = where && where.beat ? (bpb - (nearestBeatPosition(map, firstT) - 1) % bpb) % bpb : 0;
+    const oneAt = added.find((p) => p.beat === beatNumbers[0] + toFirstOne) ?? added[0];
+    oneAt.one = true;
+    const out = { ...fixes, factor: 1, period: tapped, anchors: added };
+    delete out.sections;
+    delete out.meters;
+    delete out.lines;
+    delete out.under;
+    if (map.found && map.sections.length) {
+      const next = applyFixes(raw, out);
+      out.sections = map.sections.map((s) => ({
+        startBeat: nearestBeat(next, timeOfBeat(map, s.startBeat)),
+        endBeat: s.endBeat >= endBeat(map) ? endBeat(next) : nearestBeat(next, timeOfBeat(map, s.endBeat)),
+        label: s.label
+      }));
+    }
+    return { fixes: out, delay, used: times.length, ...fixes.meters ? { gone: true } : {} };
+  }
+  function nearestBeatPosition(map, t2) {
+    const n = nearestBeat(map, t2);
+    return positionAt(map, timeOfBeat(map, n) + 1e-3).beat || 1;
+  }
+  var plain = (map) => map.sections.map((s) => ({ startBeat: s.startBeat, endBeat: s.endBeat, label: s.label }));
+  function renameSection(map, fixes, i, label) {
+    const sections = plain(map);
+    if (!sections[i]) return fixes;
+    sections[i].label = label;
+    return { ...fixes, sections };
+  }
+  function moveSectionStart(map, fixes, i, to) {
+    const sections = plain(map);
+    const cur = sections[i];
+    const prev = sections[i - 1];
+    if (!cur || !prev) return null;
+    const beat = Math.max(prev.startBeat + 1, Math.min(cur.endBeat - 1, to));
+    if (beat === cur.startBeat) return null;
+    cur.startBeat = beat;
+    prev.endBeat = beat;
+    return { ...fixes, sections };
+  }
+  function barStep(map, beat, dir) {
+    const i = barIndexOf(map, beat);
+    if (dir < 0) {
+      const here = map.bars[i];
+      if (here && here.beat < beat) return here.beat;
+      return map.bars[i - 1]?.beat ?? beat - map.bpb;
+    }
+    return map.bars[i + 1]?.beat ?? beat + map.bpb;
+  }
+  var AFTER = {
+    Intro: "Verse",
+    Verse: "Chorus",
+    "Pre-chorus": "Chorus",
+    Chorus: "Verse",
+    Bridge: "Chorus",
+    Break: "Verse",
+    Solo: "Chorus"
+  };
+  function splitSection(map, fixes, beat) {
+    const sections = plain(map);
+    let at = beat;
+    let best = Infinity;
+    for (const b of map.bars)
+      if (Math.abs(b.beat - beat) < best) {
+        best = Math.abs(b.beat - beat);
+        at = b.beat;
+      }
+    const i = sections.findIndex((s2) => at > s2.startBeat && at < s2.endBeat);
+    const s = sections[i];
+    if (!s) return null;
+    const label = i === sections.length - 1 ? "Outro" : AFTER[s.label] ?? "Verse";
+    sections.splice(i + 1, 0, { startBeat: at, endBeat: s.endBeat, label });
+    s.endBeat = at;
+    return { fixes: { ...fixes, sections }, index: i + 1 };
+  }
+  function mergeSection(map, fixes, i) {
+    const sections = plain(map);
+    if (i < 1 || !sections[i]) return null;
+    sections[i - 1].endBeat = sections[i].endBeat;
+    sections.splice(i, 1);
+    return { ...fixes, sections };
+  }
+  var History = class {
+    stack = [];
+    push(f, on) {
+      this.stack.push({ fixes: structuredClone(f), ...on ? { on } : {} });
+      if (this.stack.length > 200) this.stack.shift();
+    }
+    undo() {
+      return this.stack.pop()?.fixes;
+    }
+    /** The grid of the step Undo would bring back. */
+    get lastOn() {
+      return this.stack[this.stack.length - 1]?.on;
+    }
+    get size() {
+      return this.stack.length;
+    }
+    clear() {
+      this.stack = [];
+    }
+    /** Renumber the steps made on a grid that has been refined. */
+    renumber(from, to, change2) {
+      this.stack = this.stack.map((s) => s.on === from || !s.on ? { fixes: change2(s.fixes), on: to } : s);
+    }
+  };
+
+  // src/beatmap/meters.ts
+  var median2 = (a) => {
+    const s = [...a].sort((x, y) => x - y);
+    return s.length ? s[s.length >> 1] : 0;
+  };
+  var GROUPS = {
+    5: [3, 2],
+    6: [3, 3],
+    7: [2, 2, 3],
+    8: [3, 3, 2],
+    9: [3, 3, 3],
+    10: [3, 3, 2, 2],
+    11: [3, 3, 3, 2],
+    12: [3, 3, 3, 3],
+    13: [3, 3, 3, 2, 2],
+    15: [3, 3, 3, 3, 3]
+  };
+  function groupings(sig) {
+    if (sig.unit === 4) return sig.top === 5 ? [[3, 2], [2, 3]] : sig.top === 7 ? [[4, 3], [3, 4]] : [];
+    if (sig.top === 5) return [[3, 2], [2, 3]];
+    if (sig.top === 7) return [[2, 2, 3], [3, 2, 2], [2, 3, 2]];
+    if (sig.top === 8) return [[3, 3, 2], [3, 2, 3], [2, 3, 3]];
+    if (sig.top === 9) return [[3, 3, 3], [2, 2, 2, 3]];
+    if (sig.top === 10) return [[3, 3, 2, 2], [3, 2, 3, 2]];
+    return [];
+  }
+  var usualGroups = (sig) => sig.unit === 8 ? GROUPS[sig.top] : void 0;
+  var sigText = (s) => `${s.top}/${s.unit}`;
+  var sameSig = (x, y) => !!x && !!y && x.top === y.top && x.unit === y.unit && (x.groups ?? usualGroups(x) ?? []).join() === (y.groups ?? usualGroups(y) ?? []).join();
+  var heardUnit = (bpb) => bpb === 6 || bpb === 9 || bpb === 12 ? 8 : 4;
+  function sigAt(m, n) {
+    const bar = m.bars[Math.max(0, barIndexOf(m, n))];
+    const top = bar?.bpb ?? m.bpb;
+    return { top, unit: bar?.unit ?? heardUnit(top), ...bar?.groups ? { groups: bar.groups } : {} };
+  }
+  function sigChanges(m) {
+    const out = [];
+    m.bars.forEach((b, i) => {
+      const sig = sigAt(m, b.beat);
+      const last = out[out.length - 1];
+      if (last && sameSig(last.sig, sig)) return;
+      const next = m.bars[i + 1];
+      if (last && next && b.region !== next.region && b.region === m.bars[i - 1]?.region) return;
+      if (last && (!next || !sameSig(sig, sigAt(m, next.beat)))) return;
+      out.push({ t: timeOfBeat(m, b.beat), beat: b.beat, sig });
+    });
+    return out;
+  }
+  function sigsIn(m, from, to) {
+    const seen = [];
+    for (const b of m.bars) {
+      if (b.beat < from || b.beat >= to) continue;
+      const sig = sigAt(m, b.beat);
+      const old = seen.find((x) => sameSig(x.sig, sig));
+      if (old) old.n++;
+      else seen.push({ sig, n: 1 });
+    }
+    if (!seen.length) return [sigAt(m, from)];
+    seen.sort((x, y) => y.n - x.n);
+    return seen.filter((x, i) => i === 0 || x.n > 1).map((x) => x.sig);
+  }
+  var onHit2 = (hits, t2, within) => {
+    const h2 = hits[firstOnset(hits, t2 - within)];
+    return !!h2 && h2.t <= t2 + within;
+  };
+  function eighthsPerBeat(top, beats, q, hits) {
+    if (q <= 0.3) return 1;
+    if (top % 3 === 0 && top > 3) {
+      const share = (at) => {
+        let n = 0;
+        for (let i = 0; i + 1 < beats.length; i++) for (const f of at) if (onHit2(hits, beats[i] + f * (beats[i + 1] - beats[i]), 0.035)) n += 1 / at.length;
+        return n / Math.max(1, beats.length - 1);
+      };
+      if (share([1 / 3, 2 / 3]) > share([1 / 2])) return 3;
+      if (q <= 0.42) return 1;
+    }
+    return 2;
+  }
+  function pulses(base, hits, s) {
+    const b = base.beats;
+    const gaps = b.slice(1).map((t2, i) => t2 - b[i]);
+    const around = (i) => median2(gaps.slice(Math.max(0, i - 10), i + 11)) || 0.5;
+    let from = 0;
+    while (from + 1 < b.length && Math.abs(b[from + 1] - s.a) <= Math.abs(b[from] - s.a)) from++;
+    let to = from;
+    while (to + 1 < b.length && b[to + 1] < s.b + 0.5 * around(to)) to++;
+    const q = median2(gaps.slice(from, Math.max(from + 6, to))) || around(from);
+    const heard = base.bars.filter((x) => x.beat >= base.first + from && x.beat <= base.first + to);
+    const already = s.top % 3 === 0 && heard.length > 0 && heard.filter((x) => !x.unit && x.bpb % 3 === 0 && x.bpb > 3).length > heard.length / 2;
+    const per = s.unit === 8 && !already ? eighthsPerBeat(s.top, b.slice(from, to + 1), median2(gaps), hits) : 1;
+    const times = [];
+    const steady = (i) => Math.abs(gaps[i] / around(i) - 1) < 0.12;
+    for (let i = from; i < to; ) {
+      let k = i + 1;
+      if (per > 1 && !steady(i)) while (k < to && !steady(k)) k++;
+      const n = k === i + 1 ? per : Math.max(1, Math.round((b[k] - b[i]) / (around(i) / per)));
+      for (let x = 0; x < n; x++) times.push(b[i] + x * (b[k] - b[i]) / n);
+      i = k;
+    }
+    times.push(b[to]);
+    const p = around(to) / per;
+    for (let t2 = b[to] + p; t2 < Math.min(s.b, base.duration) - 0.02; t2 += p) times.push(t2);
+    let near = 0;
+    while (near + 1 < times.length && Math.abs(times[near + 1] - s.a) <= Math.abs(times[near] - s.a)) near++;
+    const step = (i) => (times[i + 1] ?? times[i] + p) - times[i];
+    const share = (s.a - times[near]) / step(near);
+    const out = times.slice(near).map((t2, i) => Math.abs(share) > 0.2 ? t2 + share * step(near + i) : t2);
+    const end = Math.min(s.b, base.duration - 0.02);
+    const within = (x) => x.filter((t2, i) => i === 0 || t2 < end - (s.b < base.duration - 0.1 ? 0.5 * p : 0));
+    const kept2 = within(out);
+    const slips = per > 1 && gaps.slice(from, to).some((g) => Math.abs(g / q - 1) > 0.12);
+    if (!slips) return { times: kept2, per };
+    const even = within([s.a, ...trackBeats(s.a, Math.ceil((s.b - s.a) / (q / per)) + 2, q / per, 1, hits)]);
+    return { times: fit(even, hits) > fit(kept2, hits) + 0.02 ? even : kept2, per };
+  }
+  function fit(times, hits) {
+    let on = 0;
+    let all = 0;
+    let i = 0;
+    for (let k = firstOnset(hits, times[0] - 0.02); k < hits.length && hits[k].t < times[times.length - 1]; k++) {
+      const h2 = hits[k];
+      while (i + 1 < times.length && Math.abs(times[i + 1] - h2.t) <= Math.abs(times[i] - h2.t)) i++;
+      const d = Math.abs(times[i] - h2.t);
+      all += h2.strength;
+      on += h2.strength * Math.max(0, 1 - d / 0.05);
+    }
+    return all ? on / all : 0;
+  }
+  var made = /* @__PURE__ */ new WeakSet();
+  var kept = /* @__PURE__ */ new WeakMap();
+  function metered(a, fixes) {
+    if (!fixes.meters?.length || made.has(a) || a.beats.length < 2) return a;
+    const key = JSON.stringify([fixes.meters, fixes.under ?? 0, fixes.lines ?? 0]);
+    let all = kept.get(a);
+    if (!all) kept.set(a, all = /* @__PURE__ */ new Map());
+    let out = all.get(key);
+    if (!out) {
+      if (all.size > 6) all.clear();
+      all.set(key, out = make(a, fixes));
+      made.add(out);
+    }
+    return out;
+  }
+  function make(a, fixes) {
+    const base = applyFixes(a, fixes.under ?? { anchors: [], factor: 1 });
+    const hits = clearHits(a);
+    const beats = [];
+    const conf = [];
+    const bars = [];
+    let region = 0;
+    const held5 = (from, to) => fixes.lines?.find((t2) => t2 >= from - 0.05 && t2 < to - 0.05);
+    const closest = (list2, t2) => list2.reduce((k, x, i) => Math.abs(x - t2) < Math.abs(list2[k] - t2) ? i : k, 0);
+    const copy = (from, to, line) => {
+      const step = (i) => Math.min(base.beats[i + 1] - base.beats[i] || Infinity, base.beats[i] - base.beats[i - 1] || Infinity);
+      const start2 = beats.length;
+      let by = 0;
+      let settled = !line;
+      const one = held5(from, to);
+      const toBar = (n) => {
+        const near = base.bars.reduce((d, b) => Math.abs(b.beat - n) < Math.abs(d) ? b.beat - n : d, Infinity);
+        return Math.abs(near) < Infinity ? near : 0;
+      };
+      if (one !== void 0) {
+        settled = true;
+        by = toBar(base.first + closest(base.beats, one));
+      }
+      base.beats.forEach((t2, i) => {
+        if (t2 < from - 0.35 * step(i) || t2 > to - 0.5 * step(i)) return;
+        const n = base.first + i;
+        if (!settled) {
+          settled = true;
+          by = toBar(n);
+        }
+        const bar = base.bars.find((b) => b.beat - by === n);
+        if (bar) bars.push({ ...bar, beat: beats.length, region });
+        else if (line && beats.length === start2) bars.push({ beat: beats.length, bpb: base.bpb, region });
+        beats.push(t2);
+        conf.push(base.conf[i]);
+      });
+    };
+    let at = -Infinity;
+    for (const s of fixes.meters) {
+      if (s.a > at + 0.05) copy(at, s.a, at > -Infinity);
+      region++;
+      const { times, per } = pulses(base, hits, s);
+      const groups = s.groups ?? usualGroups(s);
+      const one = held5(s.a, s.b);
+      const off = one === void 0 ? 0 : closest(times, one) % s.top;
+      times.forEach((t2, i) => {
+        if (i === 0 && (off === 0 || beats.length > 0) || (i - off + s.top) % s.top === 0) bars.push({ beat: beats.length, bpb: s.top, region, unit: s.unit, ...groups ? { groups } : {}, ...per > 1 ? { per } : {} });
+        beats.push(t2);
+        conf.push(0.9);
+      });
+      at = s.b;
+      region++;
+    }
+    if (at < a.duration - 0.1) copy(at, Infinity, true);
+    bars.forEach((b, i) => {
+      const next = bars[i + 1];
+      if (next && next.beat - b.beat !== b.bpb) bars[i] = { beat: b.beat, bpb: Math.max(1, next.beat - b.beat), ...b.region === void 0 ? {} : { region: b.region }, ...b.unit ? { unit: b.unit } : {}, ...b.per ? { per: b.per } : {} };
+    });
+    const nearest = (t2) => {
+      let i = 0;
+      while (i + 1 < beats.length && Math.abs(beats[i + 1] - t2) <= Math.abs(beats[i] - t2)) i++;
+      return i;
+    };
+    const sections = a.sections.map((s) => ({
+      ...s,
+      startBeat: nearest(a.beats[s.startBeat] ?? 0),
+      endBeat: s.endBeat >= a.beats.length ? beats.length : nearest(a.beats[s.endBeat])
+    }));
+    return { ...a, beats, beatConf: conf, bars, sections };
+  }
+  var factorOf = (f) => f.meters ? f.under?.factor ?? 1 : f.factor;
+  function ground(fixes) {
+    const { sections: _, meters: _m, under: _u, ...f } = fixes;
+    return isEmptyFixes(f) ? void 0 : f;
+  }
+  function carried(a, before, fixes, out) {
+    const plain2 = { ...out, anchors: [] };
+    delete plain2.sections;
+    const grid = applyFixes(a, plain2);
+    if (!grid.found) return out;
+    const next = { ...plain2 };
+    if (fixes.anchors.length && fixes.meters) next.anchors = cleanAnchors(fixes.anchors.map((p) => ({ ...p, beat: nearestBeat(grid, p.t) })));
+    const map = next.anchors.length ? applyFixes(a, next) : grid;
+    const starts = [];
+    before.sections.forEach((s, i) => {
+      const t2 = timeOfBeat(before, s.startBeat);
+      let n = i ? nearestBeat(map, t2) : map.first;
+      if (i && n <= starts[i - 1]) n = starts[i - 1] + 1;
+      starts.push(n);
+    });
+    next.sections = before.sections.map((s, i) => ({ label: s.label, startBeat: starts[i], endBeat: starts[i + 1] ?? endBeat(map) }));
+    return next;
+  }
+  function startsAt(map, t2) {
+    const i = map.sections.findIndex((s, k) => k > 0 && Math.abs(timeOfBeat(map, s.startBeat) - t2) < 1.3 * Math.max(4, map.bpb) * (medianGap(map) || 0.5));
+    if (i < 0) return map;
+    const n = nearestBeat(map, t2);
+    const prev = map.sections[i - 1];
+    const next = map.sections[i];
+    if (n <= prev.startBeat || n >= next.endBeat || n === next.startBeat) return map;
+    return { ...map, sections: map.sections.map((s, k) => k === i - 1 ? { ...s, endBeat: n } : k === i ? { ...s, startBeat: n } : s) };
+  }
+  var medianGap = (m) => median2(m.beats.slice(1).map((t2, i) => t2 - m.beats[i]));
+  var cut = (list2, a, b) => list2.flatMap((m) => {
+    if (m.b <= a + 0.05 || m.a >= b - 0.05) return [{ ...m }];
+    return [...m.a < a - 0.05 ? [{ ...m, b: a }] : [], ...m.b > b + 0.05 ? [{ ...m, a: b }] : []];
+  });
+  function setSignature(a, fixes, sig, range, mark = false) {
+    let before = applyFixes(a, fixes);
+    if (!before.found) return fixes;
+    const even = a.bars.every((b) => b.bpb === a.bars[0].bpb);
+    if (!range && !fixes.meters && even && (!sig || sig.unit === 4 && !sig.groups && heardUnit(sig.top) === 4)) {
+      const out2 = { ...fixes };
+      if (!sig || sig.top === mainMeter(a)) delete out2.bpb;
+      else out2.bpb = sig.top;
+      return out2;
+    }
+    const slide = fixes.meters ? fixes.slide ?? 0 : 0;
+    const first = before.bars[0] ? timeOfBeat(before, before.bars[0].beat) : before.beats[0];
+    const from = range ? range.a - slide : first - slide;
+    const to = range && range.b < before.duration - 0.05 ? range.b - slide : before.duration + 1;
+    const old = fixes.meters ?? [];
+    let list2 = range ? cut(old, from, to) : [];
+    if (range) {
+      const gap = medianGap(before) || 0.5;
+      list2 = list2.filter((m, i) => {
+        if (Math.abs(m.b - from) > 0.05 || old.some((o) => o.a === m.a && o.b === m.b)) return true;
+        const beats = before.beats.filter((t2) => t2 > m.a + slide - 0.3 * gap && t2 < from + slide - 0.3 * gap).length;
+        if (beats >= m.top) return true;
+        const prev = list2[i - 1];
+        if (prev && Math.abs(prev.b - m.a) < 0.05) prev.b = round(from);
+        return false;
+      });
+    }
+    if (sig) list2.push({ a: round(from), b: round(to), top: sig.top, unit: sig.unit, ...sig.groups ? { groups: sig.groups } : {} });
+    list2.sort((x, y) => x.a - y.a);
+    const under = fixes.meters ? fixes.under : ground(fixes);
+    if (mark && range) before = startsAt(before, range.a);
+    if (!list2.length) return carried(a, before, { ...fixes, anchors: [] }, under ?? { anchors: [], factor: 1 });
+    const still = (fixes.lines ?? []).filter((t2) => range && (t2 < from - 0.05 || t2 > to - 0.05));
+    const out = { anchors: [], factor: 1, meters: list2, ...still.length ? { lines: still } : {}, ...under ? { under } : {}, ...slide ? { slide } : {} };
+    return held(a, before, fixes, carried(a, before, fixes, out), from, to);
+  }
+  function held(a, before, fixes, out, from, to) {
+    const slide = out.slide ?? 0;
+    const regionOf = (m, n) => m.bars[Math.max(0, barIndexOf(m, n))]?.region;
+    const ruled = /* @__PURE__ */ new Set();
+    if (fixes.meters) {
+      for (const p of before.pins) if (p.one) ruled.add(regionOf(before, p.beat));
+      for (const t2 of fixes.lines ?? []) ruled.add(regionOf(before, nearestBeat(before, t2 + slide)));
+    }
+    if (!ruled.size) return out;
+    let after = applyFixes(a, out);
+    const pieces = /* @__PURE__ */ new Map();
+    before.bars.forEach((b) => {
+      const t2 = timeOfBeat(before, b.beat);
+      if (!ruled.has(b.region) || t2 > from + slide - 0.05 && t2 < to + slide - 0.05) return;
+      const n = nearestBeat(after, t2);
+      const region = regionOf(after, n);
+      const list2 = pieces.get(region) ?? [];
+      list2.push({ t: t2, n, bpb: b.bpb });
+      pieces.set(region, list2);
+    });
+    const lines = [];
+    for (const list2 of pieces.values()) {
+      const missing = list2.filter(({ t: t2 }) => !after.bars.some((b) => Math.abs(timeOfBeat(after, b.beat) - t2) < 0.06));
+      const noted = (fixes.lines ?? []).find((l) => list2.some(({ t: t2 }) => Math.abs(t2 - l - slide) < 0.06));
+      if (missing.length > 1 || missing.length && list2.length < 3) {
+        const usual = median2(list2.map((x) => x.bpb)) || 4;
+        const times = /* @__PURE__ */ new Map();
+        for (const x of list2) times.set(x.n % usual, (times.get(x.n % usual) ?? 0) + 1);
+        const most = Math.max(...times.values());
+        lines.push(round(list2.find((x) => times.get(x.n % usual) === most).t - slide));
+      } else if (noted !== void 0) lines.push(noted);
+    }
+    if (!lines.length) return out;
+    return carried(a, after, out, { ...out, lines: lines.sort((x, y) => x - y) });
+  }
+  function movePart(a, map, fixes, i, to) {
+    const moved = moveSectionStart(map, fixes, i, to);
+    if (!moved || !fixes.meters) return moved;
+    const slide = fixes.slide ?? 0;
+    const was = timeOfBeat(map, map.sections[i].startBeat) - slide;
+    const now = round(timeOfBeat(map, moved.sections[i].startBeat) - slide);
+    const near = (t2) => Math.abs(t2 - was) < 0.05;
+    if (!fixes.meters.some((m) => near(m.a) || near(m.b))) return moved;
+    const meters = fixes.meters.map((m) => ({ ...m, a: near(m.a) ? now : m.a, b: near(m.b) ? now : m.b }));
+    if (meters.some((m, k) => m.b - m.a < 0.3 || k > 0 && m.a < meters[k - 1].b - 0.05)) return moved;
+    const before = { ...map, sections: map.sections.map((s, k) => ({ ...s, startBeat: moved.sections[k].startBeat, endBeat: moved.sections[k].endBeat })) };
+    return carried(a, before, fixes, { ...fixes, meters });
+  }
+  var round = (t2) => Math.round(t2 * 1e3) / 1e3;
+
   // src/beatmap/names.ts
   var VERSE_BARS = 8;
   var INTRO_BARS = 8;
@@ -661,8 +1338,8 @@
     return best;
   }
   var emptyFixes = () => ({ anchors: [], factor: 1 });
-  var isEmptyFixes = (f) => f.anchors.length === 0 && f.factor === 1 && f.bpb === void 0 && f.sections === void 0 && f.period === void 0 && !f.slide;
-  var median = (a) => {
+  var isEmptyFixes = (f) => f.anchors.length === 0 && f.factor === 1 && f.bpb === void 0 && f.sections === void 0 && f.period === void 0 && !f.slide && !f.meters?.length;
+  var median3 = (a) => {
     const s = [...a].sort((x, y) => x - y);
     return s.length ? s[s.length >> 1] : 0;
   };
@@ -675,8 +1352,8 @@
   }
   function listGrid(times, conf) {
     const n = times.length;
-    const headStep = n > 1 ? median(times.slice(1, 9).map((t2, i) => t2 - times[i])) : 0.5;
-    const tailStep = n > 1 ? median(times.slice(-9).slice(1).map((t2, i) => t2 - times.slice(-9)[i])) : 0.5;
+    const headStep = n > 1 ? median3(times.slice(1, 9).map((t2, i) => t2 - times[i])) : 0.5;
+    const tailStep = n > 1 ? median3(times.slice(-9).slice(1).map((t2, i) => t2 - times.slice(-9)[i])) : 0.5;
     return {
       lo: 0,
       hi: n - 1,
@@ -725,7 +1402,8 @@
     }
     return out;
   }
-  function applyFixes(a, fixes) {
+  function applyFixes(raw, fixes) {
+    const a = metered(raw, fixes);
     const pins = cleanAnchors(fixes.anchors);
     const usable2 = fixes.period !== void 0 || a.beats.length > 1;
     const doubt = doubtOf(a);
@@ -767,8 +1445,8 @@
     const before = shift ? null : carryOn(a, grid, hits, pins, between, -1);
     const after = shift ? null : carryOn(a, grid, hits, pins, between, 1);
     const timeOf = (n) => {
-      const known2 = pinAt.get(n) ?? between.get(n);
-      if (known2 !== void 0) return known2;
+      const known3 = pinAt.get(n) ?? between.get(n);
+      if (known3 !== void 0) return known3;
       if (shift) return grid.at(n) + shift(n);
       if (lastPin && n > lastPin.beat) return after ? after(n) : grid.at(n) + tailShift;
       if (before && firstPin && n < firstPin.beat) return before(n);
@@ -792,7 +1470,9 @@
     }
     if (pins.length) {
       const smooth = [...times];
-      smoothPulse(smooth, (i) => pinAt.has(first + i));
+      const edges = /* @__PURE__ */ new Set();
+      a.bars.forEach((b, i) => i && b.region !== a.bars[i - 1].region && edges.add(b.beat - 1).add(b.beat));
+      smoothPulse(smooth, (i) => pinAt.has(first + i), (i) => edges.has(first + i));
       const past = (n) => after && lastPin && n > lastPin.beat || before && firstPin && n < firstPin.beat;
       smooth.forEach((t2, i) => {
         if (!trusted || rebuilt.has(first + i) || past(first + i)) times[i] = t2;
@@ -805,11 +1485,11 @@
       const prev = beats[beats.length - 1];
       beats.push(Math.max(0, prev === void 0 ? t2 : Math.max(t2, prev + 0.02)));
       const sure = pinAt.has(n) ? 1 : trusted ? 0.75 : 0.5;
-      const held4 = between.has(n) || pinAt.has(n) || !!shift && pins.some((x) => Math.abs(x.beat - n) <= 4);
-      conf.push(pins.length && held4 ? Math.max(grid.conf(n), sure) : grid.conf(n));
+      const held5 = between.has(n) || pinAt.has(n) || !!shift && pins.some((x) => Math.abs(x.beat - n) <= 4);
+      conf.push(pins.length && held5 ? Math.max(grid.conf(n), sure) : grid.conf(n));
     }
     const end = first + beats.length;
-    const bars = buildBars(a, fixes, pins, first, end);
+    const bars = signed(a, buildBars(a, fixes, pins, first, end));
     const bpb = fixes.bpb ?? mainMeter(a);
     const map = { duration: a.duration, first, beats, conf, bars, bpb, sections: [], pins, found: beats.length > 1, doubt };
     map.sections = buildSections(a, fixes, map);
@@ -855,7 +1535,7 @@
     const starts = [];
     const asHeard = fixes.period === void 0 && factor === 1;
     const uniform = a.bars.every((b) => b.bpb === a.bars[0].bpb);
-    if (asHeard && a.bars.length && (followsTempo(a) || !uniform && fixes.bpb === void 0)) {
+    if (asHeard && a.bars.length && (followsTempo(a) || a.bars[0].region !== void 0 || !uniform && fixes.bpb === void 0)) {
       const heard = fixes.bpb === void 0 ? a.bars : [{ beat: a.bars[0].beat, bpb: fixes.bpb }];
       if (!ones.length && fixes.bpb === void 0) return a.bars.filter((b) => b.beat >= first && b.beat < end);
       return shiftedBars(heard, followsTempo(a) ? countRuns(a) : [], ones, first, end);
@@ -876,18 +1556,31 @@
   function shiftedBars(song, runs, ones, first, end) {
     const head = song[0];
     const tail = song[song.length - 1];
-    const heard = song.map((b) => ({ ...b }));
+    const heard = song.flatMap((b, i) => {
+      const prev = song[i - 1];
+      const next = song[i + 1];
+      if (b.region === void 0 || !next || next.region === b.region) return [{ ...b }];
+      const bpb = prev && prev.region === b.region ? Math.max(b.bpb, prev.bpb) : b.bpb;
+      return [{ ...b, bpb }, { ...b, bpb, beat: b.beat + bpb }];
+    });
+    const headIn = head.region === void 0 ? {} : { region: head.region };
+    const tailIn = tail.region === void 0 ? {} : { region: tail.region };
     if (song.length === 1) {
       for (let n = head.beat + head.bpb; n < end + 2 * head.bpb; n += head.bpb) heard.push({ beat: n, bpb: head.bpb });
-    } else for (let n = tail.beat + tail.bpb; n < end + 2 * tail.bpb; n += tail.bpb) heard.push({ beat: n, bpb: tail.bpb });
-    for (let n = head.beat - head.bpb; n > first - 2 * head.bpb; n -= head.bpb) heard.unshift({ beat: n, bpb: head.bpb });
-    const place = (b) => `${b.bpb}:${(b.beat % b.bpb + b.bpb) % b.bpb}`;
+    } else for (let n = tail.beat + tail.bpb; n < end + 2 * tail.bpb; n += tail.bpb) heard.push({ beat: n, bpb: tail.bpb, ...tailIn });
+    for (let n = head.beat - head.bpb; n > first - 2 * head.bpb; n -= head.bpb) heard.unshift({ beat: n, bpb: head.bpb, ...headIn });
+    const place = (b) => `${b.region ?? ""}:${b.bpb}:${(b.beat % b.bpb + b.bpb) % b.bpb}`;
     const runOf2 = (n) => {
       let i = 0;
       while (i + 1 < runs.length && runs[i + 1][0] <= n) i++;
       return i;
     };
     const size2 = (i) => runs[i] ? runs[i][1] - runs[i][0] : 0;
+    const regionAt = (n) => {
+      let r = song[0].region;
+      for (const b of song) if (b.beat <= n) r = b.region;
+      return r;
+    };
     const stretches = [];
     for (const b of heard) {
       const last = stretches[stretches.length - 1];
@@ -913,6 +1606,7 @@
       return between.reduce((k, x) => k + x.length, 0) > stretches[i].length;
     };
     const starts = new Set(ones);
+    song.forEach((b, i) => i && b.region !== song[i - 1].region && !ones.some((o) => Math.abs(o - b.beat) < 2) && starts.add(b.beat));
     for (const s of stretches) {
       const inside = ones.filter((n) => holding(n) === s);
       const alike = ones.filter((n) => place(holding(n)[0]) === place(s[0]) && size2(runOf2(n)) >= size2(runOf2(s[0].beat)) && !apart(n, s));
@@ -920,11 +1614,25 @@
       for (const b of s) {
         const one = [...use].reverse().find((n2) => n2 <= b.beat + b.bpb / 2) ?? use[0];
         const n = b.beat + (one === void 0 ? 0 : slide(one));
-        if (!ones.some((o) => Math.abs(o - n) < 2)) starts.add(n);
+        const own = b.region === void 0 || n >= first && regionAt(n) === b.region;
+        if (own && !ones.some((o) => Math.abs(o - n) < 2)) starts.add(n);
       }
     }
     const list2 = [...starts].sort((x, y) => x - y).filter((n) => n >= first && n < end);
-    return list2.map((beat, i) => ({ beat, bpb: i + 1 < list2.length ? list2[i + 1] - beat : tail.bpb }));
+    return list2.map((beat, i) => {
+      const region = regionAt(beat);
+      return { beat, bpb: i + 1 < list2.length ? list2[i + 1] - beat : tail.bpb, ...region === void 0 ? {} : { region } };
+    });
+  }
+  function signed(a, bars) {
+    if (!a.bars.some((b) => b.unit)) return bars;
+    let i = 0;
+    return bars.map((b) => {
+      while (i + 1 < a.bars.length && a.bars[i + 1].beat <= b.beat + (b.region === void 0 ? 1 : 0)) i++;
+      const src = a.bars[i];
+      if (b.unit || !src.unit) return b;
+      return { ...b, unit: src.unit, ...src.per ? { per: src.per } : {}, ...src.groups && src.bpb === b.bpb ? { groups: src.groups } : {} };
+    });
   }
   function nearestDownbeat(map, n) {
     let best = n;
@@ -1067,16 +1775,37 @@
     const bar = m.bars[Math.max(0, Math.min(i, m.bars.length - 2))];
     return bar?.bpb ?? m.bpb;
   }
+  function groupsAt(m, t2) {
+    return m.bars[Math.max(0, Math.min(barIndexOf(m, beatAt(m, t2 + 0.05)), m.bars.length - 2))]?.groups;
+  }
+  function countPeriod(m, t2) {
+    if (!m.bars.some((b) => b.per)) return null;
+    const bar = m.bars[Math.max(0, Math.min(barIndexOf(m, beatAt(m, t2 + 0.05)), m.bars.length - 2))];
+    return bar ? (timeOfBeat(m, bar.beat + bar.bpb) - timeOfBeat(m, bar.beat)) / bar.bpb : null;
+  }
   function localBpm(m, t2) {
     if (m.beats.length < 2) return 0;
     const i = Math.max(0, Math.min(m.beats.length - 2, beatAt(m, t2) - m.first));
-    const from = Math.max(0, i - 4);
-    const to = Math.min(m.beats.length - 1, i + 5);
-    return 60 * (to - from) / (m.beats[to] - m.beats[from]);
+    let from = Math.max(0, i - 4);
+    let to = Math.min(m.beats.length - 1, i + 5);
+    let per = 1;
+    if (m.bars.some((b) => b.per)) {
+      const at = Math.max(0, barIndexOf(m, m.first + i));
+      per = m.bars[at]?.per ?? 1;
+      let lo = at;
+      let hi = at;
+      while (lo > 0 && (m.bars[lo - 1].per ?? 1) === per) lo--;
+      while (hi + 1 < m.bars.length && (m.bars[hi + 1].per ?? 1) === per) hi++;
+      if (lo > 0) from = Math.max(from, m.bars[lo].beat - m.first);
+      if (hi + 1 < m.bars.length) to = Math.min(to, m.bars[hi + 1].beat - m.first);
+      if (to <= from) return 0;
+    }
+    return 60 * (to - from) / (m.beats[to] - m.beats[from]) / per;
   }
   function medianBpm(m) {
     if (m.beats.length < 2) return 0;
-    return 60 / median(m.beats.slice(1).map((t2, i) => t2 - m.beats[i]));
+    const per = (i) => m.bars.some((b) => b.per) ? m.bars[Math.max(0, barIndexOf(m, m.first + i))]?.per ?? 1 : 1;
+    return 60 / median3(m.beats.slice(1).map((t2, i) => (t2 - m.beats[i]) * per(i)));
   }
   function sectionIndexAt(m, n) {
     const s = m.sections;
@@ -1140,324 +1869,17 @@
     return out;
   }
 
-  // src/beatmap/fixes.ts
-  var median2 = (a) => {
-    const s = [...a].sort((x, y) => x - y);
-    return s.length ? s[s.length >> 1] : 0;
-  };
-  function periodAt(map, t2) {
-    if (map.beats.length < 2) return 0.5;
-    const i = Math.max(0, Math.min(map.beats.length - 2, beatAt(map, t2) - map.first));
-    const from = Math.max(0, i - 4);
-    const to = Math.min(map.beats.length - 1, i + 5);
-    return (map.beats[to] - map.beats[from]) / (to - from);
-  }
-  function beatNumberFor(a, map, pins, t2) {
-    let near;
-    for (const p of pins) if (!near || Math.abs(p.t - t2) < Math.abs(near.t - t2)) near = p;
-    if (!near || followsTempo(a)) return nearestBeat(map, t2);
-    return near.beat + countBeats(near.t, t2, periodAt(map, near.t), clearHits(a));
-  }
-  function compatible(pins, added, period2) {
-    return pins.filter((p) => {
-      const beats = added.beat - p.beat;
-      const secs = added.t - p.t;
-      if (beats === 0 || secs === 0 || beats > 0 !== secs > 0) return false;
-      const each = secs / beats;
-      return each > period2 * 0.7 && each < period2 * 1.45;
-    });
-  }
-  var SAME_BEAT = 0.025;
-  var MAGNET = 0.07;
-  var onHit = (hits, t2, within) => {
-    const h2 = hits[firstOnset(hits, t2 - within)];
-    return !!h2 && h2.t <= t2 + within;
-  };
-  function localOnly(a, map, pin) {
-    const by = pin.t - timeOfBeat(map, pin.beat);
-    if (Math.abs(by) <= MAGNET) return false;
-    const hits = clearHits(a);
-    const held4 = (shift) => map.beats.filter((b) => onHit(hits, b + shift, 0.03)).length;
-    const now = held4(0);
-    return now > map.beats.length / 2 && held4(by) < 0.7 * now;
-  }
-  function movedElsewhere(before, after, t2) {
-    if (!before.found || !after.found) return false;
-    const far = periodAt(after, t2) * after.bpb * 4;
-    const at = (m, ns) => ns.map((n) => timeOfBeat(m, n)).filter((x) => Math.abs(x - t2) > far);
-    const gone = (a, b) => {
-      let j = 0;
-      return a.filter((x) => {
-        while (j + 1 < b.length && Math.abs(b[j + 1] - x) <= Math.abs(b[j] - x)) j++;
-        return !(Math.abs((b[j] ?? Infinity) - x) <= 0.03);
-      }).length;
-    };
-    const all = (m) => m.beats.map((_, i) => m.first + i);
-    const bars = (m) => m.bars.map((b) => b.beat);
-    return gone(at(before, all(before)), after.beats) >= 4 || gone(at(before, bars(before)), bars(after).map((n) => timeOfBeat(after, n))) >= 2;
-  }
-  function setOne(a, fixes, t2, magnet = true) {
-    if (a.beats.length < 2 && fixes.period === void 0) return { fixes, beat: 0 };
-    const current = applyFixes(a, fixes);
-    const period2 = periodAt(current, t2);
-    const bpb = current.bpb;
-    const rest = current.pins.filter((p) => Math.abs(p.t - t2) > period2 * bpb * 1.2);
-    const map = rest.length === current.pins.length ? current : applyFixes(a, { ...fixes, anchors: rest });
-    let plain2;
-    const found = () => plain2 ??= applyFixes(a, { ...fixes, anchors: [] });
-    let n = beatNumberFor(a, map, rest, t2);
-    const trusted = followsTempo(a) && fixes.period === void 0;
-    if (trusted && magnet) {
-      const grid = timeOfBeat(map, n);
-      const off2 = Math.abs(grid - t2);
-      const sure = (a.beatConf[n - map.first] ?? 0) >= 0.85;
-      if (off2 < SAME_BEAT || off2 < MAGNET && (sure || !onHit(clearHits(a), t2, 5e-3))) t2 = grid;
-    }
-    let one;
-    for (const p of rest) if (p.one && (!one || Math.abs(p.t - t2) < Math.abs(one.t - t2))) one = p;
-    const lost = () => countRuns(a).some(([from]) => from > Math.min(one.beat, n) && from <= Math.max(one.beat, n));
-    if (one && !(trusted && (a.bars.some((b) => b.bpb !== a.bars[0].bpb) || lost()))) {
-      const down = one.beat + Math.round((n - one.beat) / bpb) * bpb;
-      if (Math.abs(down - n) === 1) n = down;
-    }
-    const off = t2 - timeOfBeat(map, n);
-    if (trusted && Math.abs(off) > 0.35 * period2) {
-      const other = n + Math.sign(off);
-      const side = rest.map((p) => p.t - timeOfBeat(found(), p.beat)).find((d) => Math.abs(d) > 0.35 * period2);
-      if (side !== void 0 && Math.sign(t2 - timeOfBeat(map, other)) === Math.sign(side)) n = other;
-    }
-    if (trusted && localOnly(a, map, { beat: n, t: t2 }) && !map.bars.some((b) => b.beat === n)) {
-      const bar = map.bars.find((b) => Math.abs(b.beat - n) === 1 && Math.abs(timeOfBeat(map, b.beat) - t2) < 0.75 * period2);
-      if (bar) n = bar.beat;
-    }
-    const pin = { beat: n, t: t2, one: true };
-    const kept = compatible(rest, pin, period2);
-    const out = { fixes: { ...fixes, anchors: cleanAnchors([...kept, pin]) }, beat: n };
-    const odd = oddness(a, fixes, kept, pin, rest.length - kept.length);
-    return odd ? { ...out, odd } : out;
-  }
-  function oddness(a, fixes, pins, added, dropped) {
-    const found = applyFixes(a, { ...fixes, anchors: [] });
-    const usual = periodAt(found, added.t);
-    let worst = 0;
-    const before = [...pins].reverse().find((p) => p.beat < added.beat);
-    const after = pins.find((p) => p.beat > added.beat);
-    for (const p of [before, after]) {
-      if (!p) continue;
-      const each = (added.t - p.t) / (added.beat - p.beat);
-      const percent = (usual / each - 1) * 100;
-      if (Math.abs(percent) > Math.abs(worst)) worst = percent;
-    }
-    return dropped > 0 || Math.abs(worst) > 10 ? { percent: Math.round(worst), dropped } : null;
-  }
-  function runOf(pins, beat) {
-    const i = pins.findIndex((p) => p.beat === beat);
-    const out = /* @__PURE__ */ new Set();
-    if (i < 0) return out;
-    const tapped = (k) => pins[k]?.tap !== void 0;
-    out.add(beat);
-    if (!tapped(i)) return out;
-    for (let k = i - 1; tapped(k) && pins[k + 1].beat - pins[k].beat <= 4; k--) out.add(pins[k].beat);
-    for (let k = i + 1; tapped(k) && pins[k].beat - pins[k - 1].beat <= 4; k++) out.add(pins[k].beat);
-    return out;
-  }
-  function nudge(a, fixes, delta, t2, pinBeat) {
-    const map = applyFixes(a, fixes);
-    if (!map.found) return { fixes, beat: 0 };
-    let pins = map.pins;
-    if (!pins.length && followsTempo(a) && fixes.period === void 0) {
-      const slide = Math.round(((fixes.slide ?? 0) + delta) * 1e3) / 1e3;
-      const out = { ...fixes, slide };
-      if (!slide) delete out.slide;
-      return { fixes: out, beat: nearestBeat(map, t2) };
-    }
-    if (!pins.length) {
-      const n = nearestBeat(map, t2);
-      return { fixes: { ...fixes, anchors: [{ beat: n, t: timeOfBeat(map, n) + delta }] }, beat: n };
-    }
-    let target = pins.find((p) => p.beat === pinBeat);
-    if (!target) {
-      for (const p of pins) if (!target || Math.abs(p.t - t2) < Math.abs(target.t - t2)) target = p;
-    }
-    const move = runOf(pins, target.beat);
-    pins = pins.map((p) => move.has(p.beat) ? { ...p, t: p.t + delta } : p);
-    return { fixes: { ...fixes, anchors: cleanAnchors(pins) }, beat: target.beat };
-  }
-  function removePin(fixes, beat) {
-    const run2 = runOf(cleanAnchors(fixes.anchors), beat);
-    return { ...fixes, anchors: fixes.anchors.filter((p) => !run2.has(p.beat)) };
-  }
-  function setFactor(a, fixes, factor) {
-    if (factor === fixes.factor) return fixes;
-    const parity = halfParity(a);
-    let convert;
-    let period2 = fixes.period;
-    if (period2 !== void 0) {
-      const ratio = factor / fixes.factor;
-      convert = (n) => Math.round(n * ratio);
-      period2 = period2 / ratio;
-    } else convert = (n) => toFactor(fromFactor(n, fixes.factor, parity), factor, parity);
-    const anchors = cleanAnchors(fixes.anchors.map((p) => ({ ...p, beat: convert(p.beat) })));
-    const sections = fixes.sections?.map((s) => ({ ...s, startBeat: convert(s.startBeat), endBeat: convert(s.endBeat) }));
-    const out = { ...fixes, factor, anchors };
-    if (sections) out.sections = sections;
-    if (period2 !== void 0) out.period = period2;
-    return out;
-  }
-  function setBpb(fixes, bpb, detected) {
-    const out = { ...fixes };
-    if (bpb === detected) delete out.bpb;
-    else out.bpb = bpb;
-    return out;
-  }
-  function tapAlong(a, fixes, rawTaps, magnet = true) {
-    const taps = [...rawTaps].sort((x, y) => x - y).filter((t2, i, all) => i === 0 || t2 - all[i - 1] > 0.2);
-    if (taps.length < 4) return null;
-    const offsets2 = [];
-    for (const t2 of taps) {
-      const hit = snapToHit(t2 - 0.05, clearHits(a), 0.14);
-      if (hit !== t2 - 0.05) offsets2.push(t2 - hit);
-    }
-    const delay = offsets2.length >= taps.length / 2 ? Math.max(-0.05, Math.min(0.18, median2(offsets2))) : 0.04;
-    const times = taps.map((t2) => magnet ? snapToHit(t2 - delay, clearHits(a), 0.07) : t2 - delay);
-    const gaps = times.slice(1).map((t2, i) => t2 - times[i]);
-    const tapped = median2(gaps);
-    if (!(tapped > 0.2 && tapped < 2)) return null;
-    const map = applyFixes(a, fixes);
-    const steps = gaps.map((g) => Math.max(1, Math.round(g / tapped)));
-    const firstT = times[0];
-    const lastT = times[times.length - 1];
-    const detected = map.found ? periodAt(map, (firstT + lastT) / 2) : 0;
-    const regrid = !map.found || Math.abs(tapped / detected - 1) > 0.06;
-    let n;
-    if (regrid) n = Math.max(0, Math.round((firstT - (a.beats[0] ?? 0)) / tapped));
-    else {
-      const rest = map.pins.filter((p) => p.t < firstT - tapped || p.t > lastT + tapped);
-      n = beatNumberFor(a, map, rest, firstT);
-    }
-    const beatNumbers = [n];
-    for (const s of steps) beatNumbers.push(beatNumbers[beatNumbers.length - 1] + s);
-    const added = times.map((t2, i) => ({
-      beat: beatNumbers[i],
-      t: t2,
-      ...i > 0 && i < times.length - 1 ? { tap: true } : {}
-    }));
-    added[0].tap = false;
-    added[added.length - 1].tap = false;
-    if (!regrid) {
-      const span = [added[0], added[added.length - 1]];
-      const keep = map.pins.filter(
-        (p) => p.t < firstT - tapped * 0.6 && p.beat < span[0].beat || p.t > lastT + tapped * 0.6 && p.beat > span[1].beat
-      );
-      return { fixes: { ...fixes, anchors: cleanAnchors([...keep, ...added]) }, delay, used: times.length };
-    }
-    const where = map.found ? positionAt(map, firstT + tapped * 0.3) : void 0;
-    const bpb = map.bpb;
-    const toFirstOne = where && where.beat ? (bpb - (nearestBeatPosition(map, firstT) - 1) % bpb) % bpb : 0;
-    const oneAt = added.find((p) => p.beat === beatNumbers[0] + toFirstOne) ?? added[0];
-    oneAt.one = true;
-    const out = { ...fixes, factor: 1, period: tapped, anchors: added };
-    delete out.sections;
-    if (map.found && map.sections.length) {
-      const next = applyFixes(a, out);
-      out.sections = map.sections.map((s) => ({
-        startBeat: nearestBeat(next, timeOfBeat(map, s.startBeat)),
-        endBeat: s.endBeat >= endBeat(map) ? endBeat(next) : nearestBeat(next, timeOfBeat(map, s.endBeat)),
-        label: s.label
-      }));
-    }
-    return { fixes: out, delay, used: times.length };
-  }
-  function nearestBeatPosition(map, t2) {
-    const n = nearestBeat(map, t2);
-    return positionAt(map, timeOfBeat(map, n) + 1e-3).beat || 1;
-  }
-  var plain = (map) => map.sections.map((s) => ({ startBeat: s.startBeat, endBeat: s.endBeat, label: s.label }));
-  function renameSection(map, fixes, i, label) {
-    const sections = plain(map);
-    if (!sections[i]) return fixes;
-    sections[i].label = label;
-    return { ...fixes, sections };
-  }
-  function moveSectionStart(map, fixes, i, to) {
-    const sections = plain(map);
-    const cur = sections[i];
-    const prev = sections[i - 1];
-    if (!cur || !prev) return null;
-    const beat = Math.max(prev.startBeat + 1, Math.min(cur.endBeat - 1, to));
-    if (beat === cur.startBeat) return null;
-    cur.startBeat = beat;
-    prev.endBeat = beat;
-    return { ...fixes, sections };
-  }
-  function barStep(map, beat, dir) {
-    const i = barIndexOf(map, beat);
-    if (dir < 0) {
-      const here = map.bars[i];
-      if (here && here.beat < beat) return here.beat;
-      return map.bars[i - 1]?.beat ?? beat - map.bpb;
-    }
-    return map.bars[i + 1]?.beat ?? beat + map.bpb;
-  }
-  var AFTER = {
-    Intro: "Verse",
-    Verse: "Chorus",
-    "Pre-chorus": "Chorus",
-    Chorus: "Verse",
-    Bridge: "Chorus",
-    Break: "Verse",
-    Solo: "Chorus"
-  };
-  function splitSection(map, fixes, beat) {
-    const sections = plain(map);
-    let at = beat;
-    let best = Infinity;
-    for (const b of map.bars)
-      if (Math.abs(b.beat - beat) < best) {
-        best = Math.abs(b.beat - beat);
-        at = b.beat;
-      }
-    const i = sections.findIndex((s2) => at > s2.startBeat && at < s2.endBeat);
-    const s = sections[i];
-    if (!s) return null;
-    const label = i === sections.length - 1 ? "Outro" : AFTER[s.label] ?? "Verse";
-    sections.splice(i + 1, 0, { startBeat: at, endBeat: s.endBeat, label });
-    s.endBeat = at;
-    return { fixes: { ...fixes, sections }, index: i + 1 };
-  }
-  function mergeSection(map, fixes, i) {
-    const sections = plain(map);
-    if (i < 1 || !sections[i]) return null;
-    sections[i - 1].endBeat = sections[i].endBeat;
-    sections.splice(i, 1);
-    return { ...fixes, sections };
-  }
-  var History = class {
-    stack = [];
-    push(f, on) {
-      this.stack.push({ fixes: structuredClone(f), ...on ? { on } : {} });
-      if (this.stack.length > 200) this.stack.shift();
-    }
-    undo() {
-      return this.stack.pop()?.fixes;
-    }
-    /** The grid of the step Undo would bring back. */
-    get lastOn() {
-      return this.stack[this.stack.length - 1]?.on;
-    }
-    get size() {
-      return this.stack.length;
-    }
-    clear() {
-      this.stack = [];
-    }
-    /** Renumber the steps made on a grid that has been refined. */
-    renumber(from, to, change2) {
-      this.stack = this.stack.map((s) => s.on === from || !s.on ? { fixes: change2(s.fixes), on: to } : s);
-    }
-  };
-
   // src/audio/plan.ts
+  function leads(groups, i) {
+    if (!groups) return true;
+    let at = 0;
+    for (const g of groups) {
+      if (i === at) return true;
+      at += g;
+    }
+    return false;
+  }
+  var clicksIn = (bar, sub) => bar?.per && bar.per > 1 ? sub % bar.per === 0 ? sub / bar.per : 1 : sub;
   function isSilentBar(map, loop, pass, songT, every) {
     if (!every || !loop || !map.bars.length) return false;
     const first = barIndexOf(map, beatAt(map, loop.a + 0.02));
@@ -1481,7 +1903,7 @@
         const gap = (sp.c1 - sp.c0) / n;
         for (let i = 0; i < n; i++) {
           const at = sp.c0 + i * gap + set.offset;
-          if (at >= from && at < to) out.push({ at, kind: i % (sp.bpb ?? 4) === 0 ? "down" : "beat" });
+          if (at >= from && at < to) out.push({ at, kind: i % (sp.bpb ?? 4) === 0 ? "down" : leads(sp.groups, i % (sp.bpb ?? 4)) ? "beat" : "sub" });
         }
         continue;
       }
@@ -1492,15 +1914,19 @@
         if (t0 >= sp.s1 - 1e-3) break;
         const t1 = timeOfBeat(map, n + 1);
         const bi = barIndexOf(map, n);
-        const down = bi >= 0 && (n - map.bars[bi].beat) % map.bars[bi].bpb === 0;
-        for (let k = 0; k < set.sub; k++) {
-          const t2 = t0 + k * (t1 - t0) / set.sub;
+        const bar = map.bars[bi];
+        const place = bar ? (n - bar.beat) % bar.bpb : 1;
+        const down = !!bar && place === 0;
+        const light = !!bar && !leads(bar.groups, place);
+        const sub = clicksIn(bar, set.sub);
+        for (let k = 0; k < sub; k++) {
+          const t2 = t0 + k * (t1 - t0) / sub;
           if (t2 < sp.s0 - 1e-3 || t2 >= sp.s1 - 1e-3) continue;
           const at = sp.c0 + (t2 - sp.s0) / sp.rate + set.offset;
           if (at < from || at >= to) continue;
           if (isSilentBar(map, loop, sp.pass, t2, set.silentEvery)) continue;
           const fill = !k && !!set.cue && isFillBar(map, loop, bi);
-          out.push({ at, kind: k ? "sub" : fill ? down ? "filldown" : "fill" : down ? "down" : "beat" });
+          out.push({ at, kind: k || light && !fill ? "sub" : fill ? down ? "filldown" : "fill" : down ? "down" : "beat" });
         }
       }
     }
@@ -1879,10 +2305,10 @@
         this.passes.delete(key);
       } else p = new Pass(this, from, to, rate, loops);
       this.passes.set(key, p);
-      let held4 = [...this.passes.values()].reduce((n, x) => n + x.held, 0);
+      let held5 = [...this.passes.values()].reduce((n, x) => n + x.held, 0);
       for (const [k, old] of this.passes) {
-        if (old === p || this.passes.size <= 4 && held4 <= KEEP) break;
-        held4 -= old.held;
+        if (old === p || this.passes.size <= 4 && held5 <= KEEP) break;
+        held5 -= old.held;
         this.passes.delete(k);
       }
       return p;
@@ -1899,7 +2325,7 @@
     cursorAt(t2, rate, count) {
       const sr = this.sampleRate;
       const L = this.loop;
-      const make = (from, to, kind, at2) => ({
+      const make2 = (from, to, kind, at2) => ({
         from,
         to,
         kind,
@@ -1909,13 +2335,13 @@
         done: false
       });
       if (L) {
-        if (t2 >= L.a - 0.02 && t2 < L.b - 0.05) return make(L.a, L.b, "loop", Math.max(L.a, t2));
+        if (t2 >= L.a - 0.02 && t2 < L.b - 0.05) return make2(L.a, L.b, "loop", Math.max(L.a, t2));
         const lead = this.leadStart(L);
-        if (lead < L.a - 0.05) return make(lead, L.a, "lead", t2 > lead && t2 < L.a ? t2 : lead);
-        return make(L.a, L.b, "loop", L.a);
+        if (lead < L.a - 0.05) return make2(lead, L.a, "lead", t2 > lead && t2 < L.a ? t2 : lead);
+        return make2(L.a, L.b, "loop", L.a);
       }
       const at = t2 >= this.duration - 0.1 ? 0 : t2;
-      return make(at, this.duration, "once", at);
+      return make2(at, this.duration, "once", at);
     }
     leadStart(L) {
       const m = this.map;
@@ -1935,8 +2361,8 @@
       if (c.count > 0 && this.map && this.map.beats.length > 1) {
         const bpb = bpbAt(this.map, s);
         const clicks = c.count * bpb;
-        const len = Math.round(clicks * periodAt(this.map, s) * sr / this.rate);
-        this.spans.push({ kind: "count", c0, c1: (this.horizon + len) / sr, s0: s, s1: s, rate: this.rate, pass: c.pass, clicks, bpb });
+        const len = Math.round(clicks * (countPeriod(this.map, s) ?? periodAt(this.map, s)) * sr / this.rate);
+        this.spans.push({ kind: "count", c0, c1: (this.horizon + len) / sr, s0: s, s1: s, rate: this.rate, pass: c.pass, clicks, bpb, ...groupsAt(this.map, s) ? { groups: groupsAt(this.map, s) } : {} });
         this.horizon += len;
         c.count = 0;
         return true;
@@ -2218,9 +2644,9 @@
           if (stale()) return;
         }
         this.pump(12);
-        const cut = clockOf(this.spans, target === L?.a ? L.a + 1e-4 : target, this.ctx.currentTime + 0.03);
-        if (cut === null) continue;
-        const at = target === L?.a ? cut - 1e-4 / this.rate : cut;
+        const cut2 = clockOf(this.spans, target === L?.a ? L.a + 1e-4 : target, this.ctx.currentTime + 0.03);
+        if (cut2 === null) continue;
+        const at = target === L?.a ? cut2 - 1e-4 / this.rate : cut2;
         const cutFrame = Math.round(at * this.sampleRate);
         const c = cutFrame / this.sampleRate;
         for (const s of this.sources) {
@@ -2424,8 +2850,9 @@
       if (!ctx || !bars || !this.map || this.map.beats.length < 2) return false;
       const bpb = bpbAt(this.map, t2);
       const clicks = bars * bpb;
+      const groups = groupsAt(this.map, t2);
       const c0 = ctx.currentTime + 0.05;
-      this.counting = { c0, c1: c0 + clicks * periodAt(this.map, t2) / this.rate, clicks, bpb };
+      this.counting = { c0, c1: c0 + clicks * (countPeriod(this.map, t2) ?? periodAt(this.map, t2)) / this.rate, clicks, bpb, ...groups ? { groups } : {} };
       return true;
     }
     async start() {
@@ -2444,7 +2871,7 @@
       let span = null;
       if (this.counting && ctx) {
         const c = this.counting;
-        span = { kind: "count", c0: c.c0, c1: c.c1, s0: 0, s1: 0, rate: this.rate, pass: 0, clicks: c.clicks, bpb: c.bpb };
+        span = { kind: "count", c0: c.c0, c1: c.c1, s0: 0, s1: 0, rate: this.rate, pass: 0, clicks: c.clicks, bpb: c.bpb, ...c.groups ? { groups: c.groups } : {} };
         if (ctx.currentTime >= c.c1 - 0.02) {
           this.counting = null;
           void this.start();
@@ -2515,24 +2942,7 @@
     }
   };
 
-  // src/audio/demo.ts
-  var DEMO_BPM = 96;
-  var PLAN = [["Intro", 4], ["Verse", 8], ["Chorus", 8], ["Bridge", 4], ["Chorus", 8], ["Outro", 2]];
-  function demoFacts(duration) {
-    const be = 60 / DEMO_BPM;
-    const beats = [];
-    for (let i = 0; i * be < duration - 0.02; i++) beats.push(i * be);
-    const bars = [];
-    for (let i = 0; i < beats.length; i += 4) bars.push({ beat: i, bpb: 4 });
-    const groups = ["Intro", "Verse", "Chorus", "Bridge", "Outro"];
-    let bar = 0;
-    const sections = PLAN.map(([label, len], i) => {
-      const s = { startBeat: bar * 4, endBeat: i === PLAN.length - 1 ? beats.length : (bar + len) * 4, label, group: groups.indexOf(label), conf: 1 };
-      bar += len;
-      return s;
-    });
-    return { beats, bars, sections, bpm: DEMO_BPM };
-  }
+  // src/audio/studio.ts
   function biquad(x, type, f, q, sr) {
     const w = 2 * Math.PI * f / sr;
     const alpha = Math.sin(w) / (2 * q);
@@ -2556,17 +2966,12 @@
     }
     return x;
   }
-  async function renderDemo(ctx) {
-    const sr = ctx.sampleRate;
-    const be = 60 / DEMO_BPM;
-    const ba = 4 * be;
-    const nbars = PLAN.reduce((a, p) => a + p[1], 0);
-    const buffer = ctx.createBuffer(2, Math.ceil((nbars * ba + 2) * sr), sr);
-    const L = new Float32Array(buffer.length);
-    const R = new Float32Array(buffer.length);
+  function studio(sr, seconds) {
+    const L = new Float32Array(Math.ceil(seconds * sr));
+    const R = new Float32Array(L.length);
     let seed = 12345;
     const random = () => (seed = seed * 48271 % 2147483647) / 2147483647;
-    const n = (seconds) => Math.ceil(seconds * sr);
+    const n = (seconds2) => Math.ceil(seconds2 * sr);
     const env = (t2, dec) => t2 < 2e-3 ? t2 / 2e-3 : Math.pow(8e-4, (t2 - 2e-3) / (dec - 2e-3));
     const mix = (sound, at, gain, pan = 0) => {
       const s = Math.round(at * sr);
@@ -2577,11 +2982,11 @@
         R[s + i] = R[s + i] + sound[i] * gr;
       }
     };
-    const noise = (seconds, type, f, q) => {
-      const x = new Float32Array(n(seconds));
+    const noise = (seconds2, type, f, q) => {
+      const x = new Float32Array(n(seconds2));
       for (let i = 0; i < x.length; i++) x[i] = random() * 2 - 1;
       biquad(x, type, f, q, sr);
-      for (let i = 0; i < x.length; i++) x[i] = x[i] * env(i / sr, seconds);
+      for (let i = 0; i < x.length; i++) x[i] = x[i] * env(i / sr, seconds2);
       return x;
     };
     const kickSound = new Float32Array(n(0.42));
@@ -2616,6 +3021,57 @@
     };
     const bass = (t2, f, d, v = 0.3) => tone(t2, f, d, v * 0.8, 420, 0.01);
     const pad = (t2, fs, d, v) => fs.forEach((f, k) => tone(t2, f * (1 + (k - 1) * 4e-3), d, v * 0.8, 1400, 0.08, (k - 1) * 0.4));
+    const bell = (t2, f, d, v, pan = 0) => {
+      const x = new Float32Array(n(d));
+      for (let i = 0; i < x.length; i++) {
+        const s = i / sr;
+        const w = 2 * Math.PI * f * s;
+        x[i] = (Math.sin(w) + 0.45 * Math.sin(2 * w) * Math.exp(-6 * s) + 0.2 * Math.sin(3 * w) * Math.exp(-12 * s)) * env(s, d);
+      }
+      mix(x, t2, v, pan);
+    };
+    const lead = (t2, f, d, v, cutoff = 2600, pan = 0) => {
+      const x = new Float32Array(n(d));
+      const release = Math.min(d * 0.25, 0.06);
+      for (let i = 0, phase = 0; i < x.length; i++) {
+        const s = i / sr;
+        phase += f * (1 + 4e-3 * Math.sin(2 * Math.PI * 5.5 * s) * Math.min(1, s / 0.25)) / sr;
+        const u = phase % 1;
+        x[i] = ((u < 0.5 ? 1 : -1) * 0.5 + (2 * u - 1) * 0.5) * Math.min(1, s / 6e-3, Math.max(0, (d - s) / release)) * (0.6 + 0.4 * Math.exp(-5 * s));
+      }
+      mix(biquad(x, "lowpass", cutoff, 0.7, sr), t2, v, pan);
+    };
+    const finish = () => {
+      for (const ch of [L, R]) for (let i = 0; i < ch.length; i++) ch[i] = Math.tanh(ch[i] * 0.9) * 0.95;
+      return { L, R };
+    };
+    return { sr, kick, snare, hat, crash: crash2, bass, pad, tone, bell, lead, finish };
+  }
+
+  // src/audio/demo.ts
+  var DEMO_BPM = 96;
+  var PLAN = [["Intro", 4], ["Verse", 8], ["Chorus", 8], ["Bridge", 4], ["Chorus", 8], ["Outro", 2]];
+  function demoFacts(duration) {
+    const be = 60 / DEMO_BPM;
+    const beats = [];
+    for (let i = 0; i * be < duration - 0.02; i++) beats.push(i * be);
+    const bars = [];
+    for (let i = 0; i < beats.length; i += 4) bars.push({ beat: i, bpb: 4 });
+    const groups = ["Intro", "Verse", "Chorus", "Bridge", "Outro"];
+    let bar = 0;
+    const sections = PLAN.map(([label, len], i) => {
+      const s = { startBeat: bar * 4, endBeat: i === PLAN.length - 1 ? beats.length : (bar + len) * 4, label, group: groups.indexOf(label), conf: 1 };
+      bar += len;
+      return s;
+    });
+    return { beats, bars, sections, bpm: DEMO_BPM };
+  }
+  async function renderDemo(ctx) {
+    const sr = ctx.sampleRate;
+    const be = 60 / DEMO_BPM;
+    const ba = 4 * be;
+    const nbars = PLAN.reduce((a, p) => a + p[1], 0);
+    const { kick, snare, hat, crash: crash2, bass, pad, finish } = studio(sr, nbars * ba + 2);
     const prog = [
       [55, [220, 261.63, 329.63]],
       [43.65, [174.61, 220, 261.63]],
@@ -2666,7 +3122,10 @@
       }
       await new Promise((r) => setTimeout(r, 0));
     }
-    for (const ch of [L, R]) for (let i = 0; i < ch.length; i++) ch[i] = Math.tanh(ch[i] * 0.9) * 0.95;
+    return toBuffer(ctx, finish());
+  }
+  function toBuffer(ctx, { L, R }) {
+    const buffer = ctx.createBuffer(2, L.length, ctx.sampleRate);
     buffer.getChannelData(0).set(L);
     buffer.getChannelData(1).set(R);
     return buffer;
@@ -2698,6 +3157,120 @@
       for (let i = 0; i < n; i++) out[i * ch + c] = Math.max(-1, Math.min(1, d[i])) * 32767;
     }
     return new Blob([ab], { type: "audio/wav" });
+  }
+
+  // src/audio/demo-meters.ts
+  var EIGHTH = 0.24;
+  var PARTS = [
+    { label: "Verse", bars: 8, eighths: 6, top: 3, unit: 4 },
+    { label: "Chorus", bars: 8, eighths: 8, top: 4, unit: 4 },
+    { label: "Bridge", bars: 8, eighths: 7, top: 7, unit: 8, groups: [2, 2, 3] }
+  ];
+  var midi = (n) => 440 * Math.pow(2, (n - 69) / 12);
+  var CHORDS = [
+    [36, [60, 64, 67]],
+    [33, [57, 60, 64]],
+    [41, [57, 60, 65]],
+    [43, [59, 62, 67]]
+  ];
+  var WALTZ = [
+    [[0, 2, 72], [2, 2, 76], [4, 2, 79]],
+    [[0, 2, 76], [2, 2, 81], [4, 2, 79]],
+    [[0, 2, 77], [2, 2, 81], [4, 2, 84]],
+    [[0, 2, 79], [2, 1, 77], [3, 1, 76], [4, 2, 74]]
+  ];
+  var ROCK = [
+    [[0, 3, 72], [3, 1, 74], [4, 2, 76], [6, 2, 72]],
+    [[0, 3, 76], [3, 1, 77], [4, 2, 79], [6, 2, 76]],
+    [[0, 3, 77], [3, 1, 79], [4, 2, 81], [6, 2, 77]],
+    [[0, 2, 79], [2, 2, 83], [4, 2, 81], [6, 2, 74]]
+  ];
+  var RIFF = [
+    [[0, 2, 72], [2, 2, 67], [4, 1, 72], [5, 1, 74], [6, 1, 76]],
+    [[0, 2, 76], [2, 2, 69], [4, 1, 76], [5, 1, 74], [6, 1, 72]],
+    [[0, 2, 77], [2, 2, 72], [4, 1, 77], [5, 1, 79], [6, 1, 81]],
+    [[0, 2, 79], [2, 2, 74], [4, 1, 79], [5, 1, 77], [6, 1, 74]]
+  ];
+  var METERS_SECONDS = PARTS.reduce((s, p) => s + p.bars * p.eighths, 0) * EIGHTH + 7 * EIGHTH;
+  function metersFacts() {
+    const beats = [];
+    for (let t2 = 0; t2 < METERS_SECONDS - 0.02; t2 += 2 * EIGHTH) beats.push(t2);
+    const bars = [];
+    const sections = [];
+    let at = 0;
+    for (const [i, p] of PARTS.entries()) {
+      const startBeat = at / 2;
+      at += p.bars * p.eighths;
+      const endBeat2 = i === PARTS.length - 1 ? beats.length : at / 2;
+      const bpb = p.unit === 4 ? p.top : 4;
+      for (let b = startBeat; b < endBeat2; b += bpb) bars.push({ beat: b, bpb });
+      sections.push({ startBeat, endBeat: endBeat2, label: p.label, group: i, conf: 1 });
+    }
+    return { beats, bars, sections, bpm: 30 / EIGHTH };
+  }
+  function metersFixes() {
+    let at = 0;
+    const meters = PARTS.map((p, i) => {
+      const a = at;
+      at += p.bars * p.eighths * EIGHTH;
+      return { a: Math.round(a * 1e3) / 1e3, b: i === PARTS.length - 1 ? Math.round(METERS_SECONDS + 1) : Math.round(at * 1e3) / 1e3, top: p.top, unit: p.unit, ...p.groups ? { groups: p.groups } : {} };
+    });
+    return { anchors: [], factor: 1, meters };
+  }
+  async function renderMeters(sr) {
+    const { kick, snare, hat, crash: crash2, bass, pad, bell, lead, finish } = studio(sr, METERS_SECONDS);
+    const e = EIGHTH;
+    let t2 = 0;
+    for (const [i, part] of PARTS.entries()) {
+      for (let b = 0; b < part.bars; b++, t2 += part.eighths * e) {
+        const [root, chord] = CHORDS[b % 4];
+        const low = midi(root);
+        const fs = chord.map(midi);
+        const last = b === part.bars - 1;
+        const at = (k) => t2 + k * e;
+        if (b === 0 && i) crash2(t2);
+        if (i === 0) {
+          kick(t2, 0.9);
+          bass(t2, low, 1.8 * e, 0.34);
+          for (const k of [2, 4]) {
+            snare(at(k), 0.28);
+            pad(at(k), fs, 1.4 * e, 0.11);
+            hat(at(k), 0.12);
+          }
+          for (const [k, d, n] of WALTZ[b % 4]) bell(at(k), midi(n), d * e * 1.9, k ? 0.2 : 0.3, 0.1);
+        } else if (i === 1) {
+          kick(t2);
+          kick(at(3), 0.7);
+          kick(at(4), 0.9);
+          snare(at(2), 0.9);
+          if (!last) snare(at(6), 0.95);
+          for (let k = 0; k < 8; k++) hat(at(k), k % 2 ? 0.12 : 0.22);
+          for (let k = 0; k < 8; k++) bass(at(k), low * (k === 7 ? 1.5 : 1), 0.85 * e, 0.27);
+          pad(t2, fs, 8 * e, 0.035);
+          for (const [k, d, n] of ROCK[b % 4]) lead(at(k), midi(n), d * e * 0.95, k ? 0.13 : 0.17, 2600, 0.1);
+        } else {
+          kick(t2);
+          kick(at(2), 0.75);
+          snare(at(4), 0.9);
+          kick(at(6), 0.6);
+          for (let k = 0; k < 7; k++) hat(at(k), k === 0 || k === 2 || k === 4 ? 0.22 : 0.12);
+          for (const [k, d] of [[0, 1.8], [2, 1.8], [4, 0.9], [5, 0.9], [6, 0.9]]) bass(at(k), low * (k === 2 ? 1.5 : 1), d * e, 0.3);
+          pad(t2, fs, 7 * e, 0.03);
+          for (const [k, d, n] of RIFF[b % 4]) {
+            lead(at(k), midi(n), d * e * 0.8, k ? 0.13 : 0.18, 3200, -0.1);
+            bell(at(k), midi(n + 12), d * e * 1.5, k ? 0.07 : 0.12, 0.2);
+          }
+        }
+        if (b % 4 === 3) await new Promise((r) => setTimeout(r, 0));
+        if (last && i < PARTS.length - 1) for (let k = 0; k < 4; k++) snare(at(part.eighths - 2) + k * e / 2, 0.3 + k * 0.15);
+      }
+    }
+    kick(t2);
+    crash2(t2);
+    pad(t2, [60, 64, 67].map(midi), 2.2, 0.08);
+    bass(t2, midi(36), 2, 0.3);
+    bell(t2, midi(84), 2.2, 0.25);
+    return finish();
   }
 
   // src/audio/stretch/client.ts
@@ -2739,7 +3312,7 @@
   }
 
   // src/beatmap/rebase.ts
-  var median3 = (a) => {
+  var median4 = (a) => {
     const s = [...a].sort((x, y) => x - y);
     return s.length ? s[s.length >> 1] : 0;
   };
@@ -2748,7 +3321,8 @@
     if (!map.found) return { period: 0, secs: [] };
     return {
       period: periodAt(map, fixes.anchors[0]?.t ?? map.duration / 2),
-      secs: (fixes.sections ?? []).map((s) => timeOfBeat(map, s.startBeat))
+      secs: (fixes.sections ?? []).map((s) => timeOfBeat(map, s.startBeat)),
+      ...fixes.under ? { under: refOf(a, fixes.under) } : {}
     };
   }
   function nearestBar(map, n) {
@@ -2758,10 +3332,23 @@
   }
   function adopt(fixes, ref, a) {
     if (isEmptyFixes(fixes) || a.beats.length < 2) return fixes;
+    if (fixes.meters) {
+      const out2 = { ...fixes, anchors: [] };
+      if (fixes.under) out2.under = adopt(fixes.under, ref.under ?? { period: 0, secs: [] }, a);
+      delete out2.sections;
+      const grid = applyFixes(a, out2);
+      if (fixes.anchors.length) out2.anchors = cleanAnchors(fixes.anchors.map((p) => ({ ...p, beat: nearestBeat(grid, p.t) })));
+      if (fixes.sections && ref.secs.length === fixes.sections.length) {
+        const map = applyFixes(a, out2);
+        const starts = ref.secs.map((t2, i) => i === 0 ? map.first : nearestBeat(map, t2));
+        out2.sections = fixes.sections.map((s, i) => ({ label: s.label, startBeat: starts[i], endBeat: starts[i + 1] ?? endBeat(map) }));
+      }
+      return out2;
+    }
     const out = { ...fixes };
     delete out.slide;
     if (out.period === void 0 && ref.period > 0) {
-      const ratio = median3(a.beats.slice(1).map((t2, i) => t2 - a.beats[i])) / ref.period;
+      const ratio = median4(a.beats.slice(1).map((t2, i) => t2 - a.beats[i])) / ref.period;
       out.factor = ratio > 1.5 ? 2 : ratio < 0.67 ? 0.5 : 1;
     }
     const plain2 = { ...out, anchors: [] };
@@ -2886,7 +3473,7 @@
   // src/shared/fixmerge.ts
   var MAX = 30;
   var newRev = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (x) => x.toString(16).padStart(2, "0")).join("");
-  var hasWork = (f) => f.anchors.length > 0 || f.factor !== 1 || f.bpb !== void 0 || f.sections !== void 0 || f.period !== void 0 || !!f.slide;
+  var hasWork = (f) => f.anchors.length > 0 || f.factor !== 1 || f.bpb !== void 0 || f.sections !== void 0 || f.period !== void 0 || !!f.slide || !!f.meters?.length;
   function nextVersion(prev, fixes, ref, an, upd = Date.now()) {
     return {
       fixes,
@@ -2917,27 +3504,48 @@
     };
     return { mine: joined, push: joined, lost: null };
   }
-  function readVersion(v) {
-    if (!v || typeof v !== "object") return null;
-    const o = v;
-    const f = o.fixes;
+  var time = (n) => typeof n === "number" && Number.isFinite(n) && n >= 0 && n < 36e3;
+  function readFixes(f, deep = true) {
     const beat = (n) => typeof n === "number" && Number.isInteger(n) && Math.abs(n) < 1e6;
-    const time = (n) => typeof n === "number" && Number.isFinite(n) && n >= 0 && n < 36e3;
-    const revs = (a) => Array.isArray(a) ? a.filter((x) => typeof x === "string" && x.length <= 40).slice(0, MAX) : [];
-    if (typeof o.rev !== "string" || !f || !Array.isArray(f.anchors) || ![0.5, 1, 2].includes(f.factor)) return null;
+    const top = (n) => typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= 16;
+    if (!f || !Array.isArray(f.anchors) || ![0.5, 1, 2].includes(f.factor)) return null;
     const fixes = {
       factor: f.factor,
       anchors: f.anchors.filter((p) => p && beat(p.beat) && time(p.t)).slice(0, 600).map((p) => ({ beat: p.beat, t: p.t, ...p.one ? { one: true } : {}, ...p.tap === void 0 ? {} : { tap: !!p.tap } }))
     };
-    if ([3, 4, 6].includes(f.bpb)) fixes.bpb = f.bpb;
+    if (top(f.bpb)) fixes.bpb = f.bpb;
     if (typeof f.period === "number" && f.period > 0.2 && f.period < 2) fixes.period = f.period;
     if (typeof f.slide === "number" && Math.abs(f.slide) < 2) fixes.slide = f.slide;
     if (Array.isArray(f.sections))
       fixes.sections = f.sections.filter((s) => s && beat(s.startBeat) && beat(s.endBeat) && typeof s.label === "string").slice(0, 80).map((s) => ({ startBeat: s.startBeat, endBeat: s.endBeat, label: s.label.slice(0, 40) }));
+    if (deep && Array.isArray(f.meters)) {
+      const list2 = f.meters.filter((m) => m && time(m.a) && time(m.b) && m.b > m.a && top(m.top) && (m.unit === 4 || m.unit === 8)).slice(0, 80).map((m) => {
+        const groups = Array.isArray(m.groups) && m.groups.every(top) && m.groups.reduce((x, y) => x + y, 0) === m.top ? m.groups : void 0;
+        return { a: m.a, b: m.b, top: m.top, unit: m.unit, ...groups ? { groups } : {} };
+      }).sort((x, y) => x.a - y.a);
+      if (list2.length && list2.every((m, i) => !i || m.a >= list2[i - 1].b - 0.05)) {
+        fixes.meters = list2;
+        if (Array.isArray(f.lines)) {
+          const lines = f.lines.filter(time).slice(0, 80);
+          if (lines.length) fixes.lines = lines;
+        }
+        const under = f.under && readFixes(f.under, false);
+        if (under) fixes.under = under;
+      }
+    }
+    return fixes;
+  }
+  function readVersion(v) {
+    if (!v || typeof v !== "object") return null;
+    const o = v;
+    const revs = (a) => Array.isArray(a) ? a.filter((x) => typeof x === "string" && x.length <= 40).slice(0, MAX) : [];
+    const fixes = readFixes(o.fixes);
+    if (typeof o.rev !== "string" || !fixes) return null;
     const ref = o.ref;
+    const readRef = (r) => ({ period: time(r?.period) ? r.period : 0, secs: Array.isArray(r?.secs) ? r.secs.filter(time).slice(0, 80) : [] });
     return {
       fixes,
-      ref: { period: time(ref?.period) ? ref.period : 0, secs: Array.isArray(ref?.secs) ? ref.secs.filter(time).slice(0, 80) : [] },
+      ref: { ...readRef(ref), ...ref?.under ? { under: readRef(ref.under) } : {} },
       an: typeof o.an === "string" ? o.an.slice(0, 40) : "",
       rev: o.rev.slice(0, 40),
       parents: revs(o.parents),
@@ -3044,9 +3652,9 @@
       }
     };
     const sweep = async (engine) => {
-      const held4 = await locks.held();
+      const held5 = await locks.held();
       const note = read3(engine);
-      const alive = note.live.filter((id) => id === tab ? !!release : held4?.has(lockName(id)));
+      const alive = note.live.filter((id) => id === tab ? !!release : held5?.has(lockName(id)));
       note.died += note.live.length - alive.length;
       note.live = alive;
       return note;
@@ -3122,9 +3730,9 @@
 
   // src/store/sets.ts
   var KEY3 = "gl2_sets";
-  var held = null;
+  var held2 = null;
   function read() {
-    if (held) return held;
+    if (held2) return held2;
     try {
       const v = JSON.parse(localStorage.getItem(KEY3) || "{}");
       return v && typeof v === "object" && !Array.isArray(v) ? v : {};
@@ -3137,16 +3745,16 @@
     fn(all);
     try {
       localStorage.setItem(KEY3, JSON.stringify(all));
-      held = null;
+      held2 = null;
     } catch {
-      held = all;
+      held2 = all;
     }
   }
   var freshPlace = () => ({ lastPos: 0, speed: 100, loop: null });
   var sets = {
     /** The last change could not be saved. */
     get unsaved() {
-      return !!held;
+      return !!held2;
     },
     /**
      * Once, on the first start that knows lists: whoever is chosen had every song on the
@@ -3256,6 +3864,8 @@
 
   // src/app/session.ts
   var DEMO_ID = "demo";
+  var DEMO2_ID = "demo2";
+  var isDemo = (id) => id === DEMO_ID || id === DEMO2_ID;
   var usable = (a) => !!a && a.beats.length > 1;
   var isAudio = (file) => /^audio\//.test(file.type) || /\.(mp3|wav|flac|ogg|oga|m4a|aac|aif|aiff|opus|webm)$/i.test(file.name);
   function monoOf(b) {
@@ -3372,8 +3982,8 @@
       this.songs = await this.store.songs();
     }
     /* ---------- Opening songs ---------- */
-    demoRecord() {
-      return { id: DEMO_ID, title: "", artist: "", ext: "WAV", size: 0, added: 0, duration: 0, lastPos: 0, speed: 100, loop: null };
+    demoRecord(id) {
+      return { id, title: "", artist: "", ext: "WAV", size: 0, added: 0, duration: 0, lastPos: 0, speed: 100, loop: null };
     }
     close() {
       if (this.job) running.left();
@@ -3390,16 +4000,19 @@
       this.loop = null;
       this.placed = "";
     }
+    /** The song now being opened or open. */
+    opening = "";
     async open(id, resume = false) {
       const token = ++this.token;
       this.persistNow();
       this.close();
-      const demo = id === DEMO_ID;
+      const demo = isDemo(id);
       const saved = await this.store.song(id);
-      const record = saved ?? (demo ? this.demoRecord() : void 0);
+      const record = saved ?? (demo ? this.demoRecord(id) : void 0);
       if (token !== this.token) return;
       if (!record) return this.open(DEMO_ID);
       lastSong.set(id);
+      this.opening = id;
       this.speed = this.placeOf(record).speed || 100;
       this.status = { kind: "loading", title: record.title, demo };
       this.emit("song");
@@ -3407,7 +4020,7 @@
       let buffer = null;
       let blob;
       try {
-        if (demo) buffer = await renderDemo(this.context());
+        if (demo) buffer = id === DEMO2_ID ? toBuffer(this.context(), await renderMeters(this.context().sampleRate)) : await renderDemo(this.context());
         else {
           blob = await this.store.audio(id);
           if (!blob) {
@@ -3424,7 +4037,7 @@
         console.warn(err);
       }
       if (token !== this.token) return;
-      let fixes = await this.store.fixes(id) ?? emptyFixes();
+      let fixes = await this.store.fixes(id) ?? (id === DEMO2_ID ? metersFixes() : emptyFixes());
       const meta = await this.store.meta(id);
       if (token !== this.token) return;
       if (buffer) {
@@ -3514,7 +4127,7 @@
     }
     /** Run the engine on the open song and put what it finds in place. */
     async search(buffer, token, record, resume, gently = false) {
-      const demo = record.id === DEMO_ID;
+      const demo = isDemo(record.id);
       if (!demo && !gently) {
         if (await running.died(this.engine)) this.oneWorker = true;
         await running.start(this.engine);
@@ -3612,8 +4225,9 @@
       const old = s.fixes;
       const out = emptyFixes();
       if (old.bpb !== void 0 && old.bpb !== mainMeter(next)) out.bpb = old.bpb;
+      if (old.meters) out.meters = old.meters;
       if (old.sections) {
-        const parts = { factor: 1, anchors: [], sections: old.sections };
+        const parts = { factor: 1, anchors: [], sections: old.sections, ...old.meters ? { meters: old.meters } : {} };
         const moved = adopt(parts, { period: 0, secs: refOf(s.analysis, old).secs }, next);
         if (moved.sections) out.sections = moved.sections;
       }
@@ -3704,7 +4318,7 @@
       };
       if (demo) {
         const result = await run2(true);
-        const facts = demoFacts(buffer.duration);
+        const facts = this.opening === DEMO2_ID ? metersFacts() : demoFacts(buffer.duration);
         return { analysis: { ...result.analysis, version: LEGACY_VERSION, ...facts, beatConf: facts.beats.map(() => 1) } };
       }
       try {
@@ -3748,7 +4362,7 @@
       if (!s) return;
       const before = s.map;
       const grid = s.analysis !== a && !sameGrid(s.analysis, a);
-      const renumbered = grid || fixes.factor !== s.fixes.factor || fixes.period !== s.fixes.period;
+      const renumbered = grid || fixes.factor !== s.fixes.factor || fixes.period !== s.fixes.period || JSON.stringify([fixes.meters, fixes.under]) !== JSON.stringify([s.fixes.meters, s.fixes.under]);
       const onsets = s.analysis !== a;
       s.analysis = a;
       s.fixes = fixes;
@@ -3782,7 +4396,7 @@
       const fixes = s.fixes;
       const ref = refOf(s.analysis, fixes);
       s.from = { an, ref };
-      const share = edit && id !== DEMO_ID && s.analysis.beats.length > 0;
+      const share = edit && !isDemo(id) && s.analysis.beats.length > 0;
       const old = before ? { fixes: before.fixes, an: before.on.version, ref: refOf(before.on, before.fixes) } : void 0;
       void this.store.saveFixes(id, fixes, (m) => {
         const next = { ...m, an, ref };
@@ -4014,6 +4628,8 @@
       if (this.offer) return this.useNewer();
       const out = emptyFixes();
       if (s.fixes.bpb !== void 0) out.bpb = s.fixes.bpb;
+      if (s.fixes.meters) out.meters = s.fixes.meters;
+      if (s.fixes.under?.bpb !== void 0) out.under = { anchors: [], factor: 1, bpb: s.fixes.under.bpb };
       if (s.fixes.sections) out.sections = movedSections(s.analysis, s.map, out);
       this.setFixes(out, true, false, true);
     }
@@ -4051,7 +4667,7 @@
      * device asked for; its names are used if this is that very file. Returns
      * the id of the song opened.
      */
-    async addFiles(files, { from, known: known2 } = {}) {
+    async addFiles(files, { from, known: known3 } = {}) {
       let first = null;
       const who = this.who;
       let n = 0;
@@ -4076,7 +4692,7 @@
             left++;
             continue;
           }
-          const same = known2?.id === id ? known2 : void 0;
+          const same = known3?.id === id ? known3 : void 0;
           const record = old ? { ...old, added: Date.now() } : {
             id,
             title: same?.title || tags.title || named.title,
@@ -4091,9 +4707,9 @@
             ...tags.cover ? { cover: tags.cover } : {}
           };
           if (from) record.drive = from;
-          const kept = await this.store.putAudio(id, file.slice(0, file.size, file.type || "audio/mpeg"));
+          const kept2 = await this.store.putAudio(id, file.slice(0, file.size, file.type || "audio/mpeg"));
           await this.store.putSong(record);
-          if (!kept) wrong.push("notSaved");
+          if (!kept2) wrong.push("notSaved");
           first ??= id;
           if (who) {
             sets.add(who, id);
@@ -4174,10 +4790,10 @@
         const { offset, sure } = findOffset(monoOf(buffer), monoOf(other), buffer.sampleRate, other.sampleRate);
         this.setDrumsNow(true);
         this.alt = null;
-        const kept = await this.store.putAlt(s.record.id, file.slice(0, file.size, file.type || "audio/mpeg"));
+        const kept2 = await this.store.putAlt(s.record.id, file.slice(0, file.size, file.type || "audio/mpeg"));
         s.record.alt = { name: file.name, size: file.size, duration: other.duration, offset, sure };
         await this.store.putSong(s.record);
-        if (!kept) this.notice("notSaved");
+        if (!kept2) this.notice("notSaved");
         this.emit("song");
         return true;
       } catch (err) {
@@ -4354,10 +4970,10 @@
   var ME = "me";
   var PROFILES = "gl2_profiles";
   var PROGRESS = "gl2_progress";
-  var held2 = /* @__PURE__ */ new Map();
+  var held3 = /* @__PURE__ */ new Map();
   var read2 = (key) => {
     try {
-      return JSON.parse(held2.get(key) ?? localStorage.getItem(key) ?? "null");
+      return JSON.parse(held3.get(key) ?? localStorage.getItem(key) ?? "null");
     } catch {
       return null;
     }
@@ -4366,9 +4982,9 @@
     try {
       if (value === null) localStorage.removeItem(key);
       else localStorage.setItem(key, JSON.stringify(value));
-      held2.delete(key);
+      held3.delete(key);
     } catch {
-      held2.set(key, JSON.stringify(value));
+      held3.set(key, JSON.stringify(value));
     }
   };
   var Profiles = class {
@@ -4682,8 +5298,8 @@
         this.own.push({ ...profile, local: true });
         this.saveOwn();
         const key = `gl2_list_${this.world}`;
-        if (hasStudents() && held2.has(key)) {
-          held2.delete(key);
+        if (hasStudents() && held3.has(key)) {
+          held3.delete(key);
           this.readOwn();
           return "saveFailed";
         }
@@ -4985,7 +5601,7 @@
       if (!this.db || !this.loaded || !this.sharing) return;
       try {
         for (const song of this.session.songs) {
-          if (song.id === DEMO_ID || !/^[a-f0-9]{32}$/.test(song.id) || song.broken) continue;
+          if (isDemo(song.id) || !/^[a-f0-9]{32}$/.test(song.id) || song.broken) continue;
           const row = this.rows.get(song.id);
           const meta = await this.store.meta(song.id);
           const missing = !row || row.deleted && song.added > row.upd;
@@ -5066,7 +5682,7 @@
     /** A change made here is already saved and versioned: what is left is to send it. */
     edited() {
       const id = this.session.song?.record.id;
-      if (!id || id === DEMO_ID) return;
+      if (!id || isDemo(id)) return;
       this.later(id);
     }
     run(job) {
@@ -5121,7 +5737,7 @@
     }
     watch() {
       const s = this.session.song;
-      const id = s && s.record.id !== DEMO_ID && s.analysis.beats.length ? s.record.id : "";
+      const id = s && !isDemo(s.record.id) && s.analysis.beats.length ? s.record.id : "";
       if (!this.db || id === this.watching) return;
       for (const off of this.stop) off();
       this.stop = [];
@@ -5224,7 +5840,7 @@
     }
     async saveCard(id, card) {
       const upd = Date.now();
-      await this.store.changeMeta(id, (m) => ({ ...m, card, cardAt: upd, cardDirty: id !== DEMO_ID }));
+      await this.store.changeMeta(id, (m) => ({ ...m, card, cardAt: upd, cardDirty: !isDemo(id) }));
       await this.sendCard(id);
     }
     async sendCard(id) {
@@ -5409,6 +6025,32 @@
     countInLength: "Count-in length",
     countEvery: "Count in before every loop",
     timeSig: "Time signature (this song)",
+    meterTitle: "Time signature",
+    meterStrip: "The parts of the song with their time signatures and tempo",
+    meterFor: "For",
+    meterHere: "From here on",
+    meterAll: "Whole song",
+    meterFrom: "From {0}",
+    meterPlaceHint: "Go to the 1 where it changes.",
+    meterBack: "One beat back",
+    meterOn: "One beat on",
+    meterOther: "Other",
+    meterFewer: "Fewer beats",
+    meterMore: "More beats",
+    meterSet: "Set",
+    meterAccents: "Accents",
+    meterEven: "Even",
+    meterHeard: "As detected",
+    meterUneven: 'The part is not a whole number of {0} bars. If the count is off, its start or end may be somewhere else: try "From here on".',
+    meterSounds: "Sounds like {0}.",
+    meterUsed: "Done. If the 1 is not in the right place, correct it in Fix beat.",
+    meterNote: "The tempo is the recording's own, so it is only shown here. To correct it, use Fix beat.",
+    meterMaybe: "This song sounds like {0}.",
+    meterLook: "Look",
+    meterOpen: "Time signature {0}. Change it.",
+    barsCount: "{0} bars",
+    demo2Title: "Demo: changing time",
+    demo2Artist: "3/4, 4/4, 7/8",
     basicToggle: "Basic sound (if playback stutters)",
     shortcuts: "Keyboard shortcuts",
     shortcutList: "Space: play or pause · Left and right: one bar · L: loop · C: click · F: fix beat · M: this is ONE · T: tap along · N: back to normal · D: drums on or off · [ and ]: speed · Page Down: play or pause · Page Up: back to the loop start",
@@ -5448,6 +6090,7 @@
     tapCount: "{0} taps",
     tapUse: "Use my taps",
     tapDone: "Done: {0} beats set from your taps.",
+    tapDoneGone: "Done: {0} beats set. This is another tempo, so set the time signatures again. Undo brings them back.",
     tapFew: "Tap at least 4 steady beats.",
     pinAt: "Pin at {0}. Tap to remove.",
     pinRemoved: "Pin removed.",
@@ -5837,6 +6480,32 @@
     countInLength: "Beszámolás hossza",
     countEvery: "Beszámolás minden ismétlés előtt",
     timeSig: "Ütemmutató (ennél a dalnál)",
+    meterTitle: "Ütemmutató",
+    meterStrip: "A dal részei az ütemmutatójukkal és a tempójukkal",
+    meterFor: "Mire vonatkozzon?",
+    meterHere: "Innentől végig",
+    meterAll: "Az egész dal",
+    meterFrom: "Innen: {0}",
+    meterPlaceHint: "Állj arra az egyre, ahol váltás van.",
+    meterBack: "Egy ütéssel vissza",
+    meterOn: "Egy ütéssel előre",
+    meterOther: "Más",
+    meterFewer: "Kevesebb ütés",
+    meterMore: "Több ütés",
+    meterSet: "Beállítás",
+    meterAccents: "Hangsúlyok",
+    meterEven: "Egyenletes",
+    meterHeard: "Ahogy az app találta",
+    meterUneven: "Ez a rész nem egész számú {0} ütem. Ha elcsúszik a számolás, lehet, hogy máshol kezdődik vagy végződik: próbáld az „Innentől végig” gombot.",
+    meterSounds: "Ez inkább ilyennek hangzik: {0}.",
+    meterUsed: "Kész. Ha az egy nem jó helyen van, a Ritmus igazításában teheted a helyére.",
+    meterNote: "A tempó a felvételé, ezért itt csak látszik. Javítani a Ritmus igazításában lehet.",
+    meterMaybe: "Ez a dal ilyennek hangzik: {0}.",
+    meterLook: "Megnézem",
+    meterOpen: "Ütemmutató: {0}. Módosítás.",
+    barsCount: "{0} ütem",
+    demo2Title: "Demó: változó ütem",
+    demo2Artist: "3/4, 4/4, 7/8",
     basicToggle: "Egyszerű hanglejátszás (ha akadozik)",
     shortcuts: "Billentyűparancsok",
     shortcutList: "Szóköz: indítás vagy szünet · Bal és jobb nyíl: egy ütem · L: ismétlés · C: metronóm · F: ritmus igazítása · M: itt az EGY · T: lekopogás · N: vissza alapra · D: dob be vagy ki · [ és ]: sebesség · Page Down: indítás vagy szünet · Page Up: vissza a kör elejére",
@@ -5876,6 +6545,7 @@
     tapCount: "{0} koppintás",
     tapUse: "Ezt használom",
     tapDone: "Kész: {0} ütés beállítva a koppintásaidból.",
+    tapDoneGone: "Kész: {0} ütés beállítva. Ez más tempó, ezért az ütemmutatókat állítsd be újra. A Visszavonás visszahozza őket.",
     tapFew: "Koppints legalább 4 egyenletes ütést.",
     pinAt: "Rögzített pont: {0}. Koppints a törléséhez.",
     pinRemoved: "A rögzített pont törölve.",
@@ -6162,8 +6832,8 @@
       });
     }
     async get(store, key) {
-      const held4 = this.memory.get(`${store}/${key}`);
-      if (held4 !== void 0 || !this.db) return held4;
+      const held5 = this.memory.get(`${store}/${key}`);
+      if (held5 !== void 0 || !this.db) return held5;
       return this.run(store, "readonly", (s) => s.get(key)).catch(() => void 0);
     }
     /** Returns false when it could only be kept in memory. */
@@ -6185,8 +6855,8 @@
     }
     async songs() {
       const disk = await this.run("songs", "readonly", (s) => s.getAll()).catch(() => []) ?? [];
-      const held4 = [...this.memory].filter(([k]) => k.startsWith("songs/")).map(([, v]) => v);
-      const saved = [...disk.filter((s) => !held4.some((h2) => h2.id === s.id)), ...held4];
+      const held5 = [...this.memory].filter(([k]) => k.startsWith("songs/")).map(([, v]) => v);
+      const saved = [...disk.filter((s) => !held5.some((h2) => h2.id === s.id)), ...held5];
       return saved.sort((a, b) => a.added - b.added);
     }
     song = (id) => this.get("songs", id);
@@ -6361,15 +7031,15 @@
 
   // src/ui/feedback.ts
   var timer = 0;
-  var held3 = 0;
+  var held4 = 0;
   var waiting = 0;
   function toast(text3, action, ms = 4500, important = false) {
     clearTimeout(waiting);
-    if (!important && !action && Date.now() < held3) {
-      waiting = window.setTimeout(() => toast(text3, action, ms), held3 - Date.now());
+    if (!important && !action && Date.now() < held4) {
+      waiting = window.setTimeout(() => toast(text3, action, ms), held4 - Date.now());
       return;
     }
-    held3 = important ? Date.now() + ms : 0;
+    held4 = important ? Date.now() + ms : 0;
     const box = $("toast");
     $("toastText").textContent = text3;
     const btn = $("toastBtn");
@@ -6386,7 +7056,7 @@
     if (ms) timer = window.setTimeout(hideToast, ms);
   }
   function hideToast() {
-    held3 = 0;
+    held4 = 0;
     clearTimeout(waiting);
     $("toast").hidden = true;
   }
@@ -6412,45 +7082,179 @@
     });
   }
 
-  // src/ui/helpers.ts
-  var localBpmAt = localBpm;
-  function nearestBarBeat(map, t2) {
-    const n = nearestBeat(map, t2);
-    const i = Math.max(0, barIndexOf(map, n));
-    const here = map.bars[i];
-    const next = map.bars[i + 1];
-    if (!here) return n;
-    return next && next.beat - n < n - here.beat ? next.beat : here.beat;
-  }
-  function setBpbOf(fixes, bpb, a) {
-    return setBpb(fixes, bpb, mainMeter(a));
-  }
-
-  // src/ui/pads.ts
-  var Pads = class {
-    constructor(root) {
-      this.root = root;
-    }
-    bpb = 0;
-    lit = -2;
-    /** `beat` is 0-based, or -1 for none. */
-    show(bpb, beat) {
-      if (bpb !== this.bpb) {
-        this.bpb = bpb;
-        this.lit = -2;
-        this.root.classList.toggle("dense", bpb > 4);
-        this.root.replaceChildren(
-          ...Array.from({ length: bpb }, (_, i) => h("div", { class: i === 0 ? "pad one" : "pad", "aria-hidden": "true" }, String(i + 1)))
-        );
-      }
-      if (beat !== this.lit) {
-        this.root.children[this.lit]?.classList.remove("on");
-        this.lit = beat;
-        this.root.children[beat]?.classList.add("on");
-      }
-      this.root.setAttribute("aria-label", t("beatOf", Math.max(1, beat + 1), bpb));
-    }
+  // src/beatmap/hearmeters.ts
+  var median5 = (a) => {
+    const s = [...a].sort((x, y) => x - y);
+    return s.length ? s[s.length >> 1] : 0;
   };
+  var LENGTHS = [
+    { n: 8, sig: { top: 4, unit: 4 }, cost: 0 },
+    { n: 6, sig: { top: 3, unit: 4 }, cost: 2 },
+    { n: 7, sig: { top: 7, unit: 8 }, cost: 4 },
+    { n: 10, sig: { top: 5, unit: 4 }, cost: 4 },
+    { n: 5, sig: { top: 5, unit: 8 }, cost: 6 },
+    { n: 14, sig: { top: 7, unit: 4 }, cost: 7 }
+  ];
+  var TUNING = { change: 6, accent: 0.6, line: 0.35, start: 1, crash: 0 };
+  function eighths(a) {
+    const b = a.beats;
+    if (b.length < 24) return null;
+    const gaps = b.slice(1).map((t2, i) => t2 - b[i]);
+    const around = (i) => median5(gaps.slice(Math.max(0, i - 12), i + 13));
+    const steady = gaps.map((g, i) => Math.abs(g / around(i) - 1) < 0.1);
+    const times = [];
+    for (let i = 0; i < gaps.length; ) {
+      if (steady[i]) {
+        times.push(b[i], (b[i] + b[i + 1]) / 2);
+        i++;
+        continue;
+      }
+      let j = i;
+      while (j < gaps.length && !steady[j]) j++;
+      const p = around(i) / 2;
+      const n = Math.max(1, Math.round((b[j] - b[i]) / p));
+      for (let k = 0; k < n; k++) times.push(b[i] + k * (b[j] - b[i]) / n);
+      i = j;
+    }
+    times.push(b[b.length - 1]);
+    return { times, q: median5(gaps) };
+  }
+  function sounds(a, times) {
+    const hits = clearHits(a);
+    return times.map((t2, i) => {
+      const half = 0.3 * Math.min((times[i + 1] ?? t2 + 0.25) - t2, t2 - (times[i - 1] ?? t2 - 0.25));
+      let low = 0;
+      let high = 0;
+      for (let k = firstOnset(hits, t2 - half); k < hits.length && hits[k].t < t2 + half; k++) {
+        low = Math.max(low, hits[k].strength * hits[k].low);
+        high = Math.max(high, hits[k].strength * (1 - hits[k].low));
+      }
+      return [Math.sqrt(low), Math.sqrt(high)];
+    });
+  }
+  function hearMeters(a, tune = TUNING) {
+    const grid = eighths(a);
+    if (!grid || grid.q < 0.3 || grid.q > 1.05) return [];
+    const { times } = grid;
+    const v = sounds(a, times);
+    const N = times.length;
+    const loud = median5(v.map(([l, h2]) => l + h2).filter((x) => x > 0)) || 1;
+    const like = (i, j) => {
+      const x = v[i];
+      const y = v[j];
+      if (!x || !y) return null;
+      const most = Math.max(x[0], y[0]) + Math.max(x[1], y[1]);
+      const far = Math.abs(x[0] - y[0]) + Math.abs(x[1] - y[1]);
+      return { sim: 1 - far / Math.max(most, 0.5 * loud), weight: Math.min(1, most / loud) };
+    };
+    const L = LENGTHS.length;
+    const before = [];
+    const after = [];
+    for (const [out2, dir] of [[before, -1], [after, 1]]) {
+      for (let i = 0; i < N; i++) {
+        const got = LENGTHS.map(({ n }) => like(i, i + dir * n));
+        const known3 = got.filter((g) => !!g);
+        const mean = known3.reduce((s, g) => s + g.sim * g.weight, 0) / Math.max(1, known3.length);
+        out2.push(got.map((g) => g ? g.sim * g.weight - mean : 0));
+      }
+    }
+    const place = (beat) => {
+      const t2 = a.beats[beat] ?? a.duration;
+      let i = 0;
+      while (i + 1 < N && Math.abs(times[i + 1] - t2) <= Math.abs(times[i] - t2)) i++;
+      return i;
+    };
+    const lines = new Set(a.bars.map((b) => place(b.beat)));
+    const starts = /* @__PURE__ */ new Set([0, ...a.sections.map((x) => place(x.startBeat))]);
+    const highMean = v.reduce((s, x) => s + x[1], 0) / N || 1;
+    const lowMean = v.reduce((s, x) => s + x[0], 0) / N || 1;
+    const first = (i) => tune.accent * Math.min(2, v[i][0] / lowMean - 1) + tune.crash * Math.min(2, v[i][1] / highMean - 1) + (lines.has(i) ? tune.line : 0) + (starts.has(i) ? tune.start : 0);
+    const states = [];
+    const at = {};
+    for (let l = 0; l < L; l++)
+      for (const fresh of [true, false])
+        for (let p = 0; p < LENGTHS[l].n; p++) {
+          at[`${l}:${fresh}:${p}`] = states.length;
+          states.push({ l, fresh, p });
+        }
+    const S = states.length;
+    let score = new Float64Array(S).fill(-Infinity);
+    const back = new Int16Array(N * S).fill(-1);
+    const emit = (i, s) => {
+      const n = LENGTHS[s.l].n;
+      const rep = s.fresh || i < n ? after[i][s.l] : i + n >= N ? before[i][s.l] : 0.5 * (before[i][s.l] + after[i][s.l]);
+      return Math.max(rep, before[i][s.l] && !s.fresh ? before[i][s.l] * 0.8 : -Infinity) + (s.p === 0 ? first(i) : 0);
+    };
+    states.forEach((s, k2) => {
+      if (s.fresh) score[k2] = emit(0, s) - LENGTHS[s.l].cost;
+    });
+    for (let i = 1; i < N; i++) {
+      const next = new Float64Array(S).fill(-Infinity);
+      let end = -1;
+      const ends = LENGTHS.map(({ n }, l) => {
+        const x = at[`${l}:true:${n - 1}`];
+        const y = at[`${l}:false:${n - 1}`];
+        const best = score[x] > score[y] ? x : y;
+        if (end < 0 || score[best] > score[end]) end = best;
+        return best;
+      });
+      states.forEach((s, k2) => {
+        let from2;
+        let cost = 0;
+        if (s.p > 0) from2 = k2 - 1;
+        else if (!s.fresh) from2 = ends[s.l];
+        else {
+          from2 = end;
+          cost = tune.change + LENGTHS[s.l].cost;
+          if (states[from2].l === s.l) return;
+        }
+        const x = score[from2] - cost;
+        if (x === -Infinity) return;
+        next[k2] = x + emit(i, s);
+        back[i * S + k2] = from2;
+      });
+      score = next;
+    }
+    let k = 0;
+    for (let j = 1; j < S; j++) if (score[j] > score[k]) k = j;
+    const path = new Array(N);
+    for (let i = N - 1; i >= 0; i--) {
+      path[i] = k;
+      if (i) k = back[i * S + k];
+    }
+    const out = [];
+    let from = 0;
+    for (let i = 1; i <= N; i++) {
+      if (i < N && !(states[path[i]].fresh && states[path[i]].p === 0)) continue;
+      const l = states[path[from]].l;
+      let one = from;
+      while (one < i && states[path[one]].p !== 0) one++;
+      let gain = 0;
+      for (let j = from; j < i; j++) gain += emit(j, states[path[j]]);
+      const bars = (i - from) / LENGTHS[l].n;
+      out.push({ ...LENGTHS[l].sig, a: times[one] ?? times[from], b: i < N ? times[i] : a.duration, conf: Math.max(0, Math.min(1, gain / Math.max(1, bars) / 3)) });
+      from = i;
+    }
+    return out;
+  }
+  var known2 = /* @__PURE__ */ new WeakMap();
+  function suggestion(a, m, f) {
+    if (!m.found || f.meters || f.bpb !== void 0 || f.factor !== 1 || f.period !== void 0) return null;
+    let list2 = known2.get(a);
+    if (!list2) known2.set(a, list2 = hearMeters(a));
+    const length = list2.reduce((s, x) => s + x.b - x.a, 0);
+    const sure = list2.reduce((s, x) => s + x.conf * (x.b - x.a), 0) / Math.max(1, length);
+    if (!list2.length || sure < 0.4 || list2.some((x) => x.conf < 0.2)) return null;
+    let off = 0;
+    let n = 0;
+    for (let t2 = 1; t2 < m.duration - 1; t2 += 0.5) {
+      const x = list2.find((s) => t2 >= s.a && t2 < s.b) ?? list2[0];
+      const now = sigAt(m, beatAt(m, t2));
+      n++;
+      if (x.top !== now.top || x.unit !== now.unit) off++;
+    }
+    return off > 0.08 * n ? list2 : null;
+  }
 
   // src/ui/colors.ts
   var SECTION = {
@@ -6494,11 +7298,13 @@
     build(map, loop, pins = false, best = () => 0) {
       const focused = this.parts.indexOf(document.activeElement);
       this.current = -1;
+      const changes = map ? sigChanges(map) : [];
       this.parts = (map?.sections ?? []).map((s, i) => {
         const bars = barsIn(map, s);
         const looped = !!loop && s.startBeat >= loop.from && s.endBeat <= loop.to;
         const pct = best(s.startBeat, s.endBeat);
         const guess = s.conf < 0.6;
+        const flags = changes.length > 1 ? changes.filter((c) => c.beat >= (i ? s.startBeat : -Infinity) && c.beat < s.endBeat).map((c) => sigText(c.sig)).join(" ") : "";
         const button = h(
           "button",
           {
@@ -6511,7 +7317,7 @@
           },
           h("i"),
           h("span", {}, shownName(s)),
-          pct ? h("small", {}, `${pct}%`) : false
+          flags || pct ? h("small", {}, [flags, pct ? `${pct}%` : ""].filter(Boolean).join(" · ")) : false
         );
         if (pins && map) {
           const a = timeOfBeat(map, s.startBeat);
@@ -6540,6 +7346,288 @@
         }
       }
       el?.style.setProperty("--p", Math.max(0, Math.min(1, fraction)).toFixed(3));
+    }
+  };
+
+  // src/ui/meter.ts
+  var COMMON = [
+    { top: 2, unit: 4 },
+    { top: 3, unit: 4 },
+    { top: 4, unit: 4 },
+    { top: 5, unit: 4 },
+    { top: 6, unit: 4 },
+    { top: 7, unit: 4 },
+    { top: 5, unit: 8 },
+    { top: 6, unit: 8 },
+    { top: 7, unit: 8 },
+    { top: 9, unit: 8 },
+    { top: 12, unit: 8 }
+  ];
+  var MeterSheet = class {
+    constructor(session) {
+      this.session = session;
+      $("bMeterUndo").onclick = () => {
+        this.message = "";
+        this.session.undo();
+        this.render();
+      };
+      $("bMeterHeard").onclick = () => this.apply(null);
+      $("bMeterBack").onclick = () => this.step(-1);
+      $("bMeterOn").onclick = () => this.step(1);
+      $("bMeterPlay").onclick = () => void this.session.togglePlay().then(() => this.render());
+    }
+    scope = "part";
+    part = 0;
+    other = false;
+    own = { top: 11, unit: 8 };
+    message = "";
+    get dialog() {
+      return $("dMeter");
+    }
+    get time() {
+      return this.session.player?.state().t ?? 0;
+    }
+    /** `part`: opened for that part. Otherwise for the one being played. */
+    open(part) {
+      const map = this.session.song?.map;
+      if (!map?.found) return;
+      this.part = part ?? sectionIndexAt(map, Math.max(map.first, beatAt(map, this.time + 0.02)));
+      this.scope = map.sections.length > 1 ? "part" : "all";
+      this.other = false;
+      this.message = "";
+      this.render();
+      if (!this.dialog.open) this.dialog.showModal();
+      this.dialog.querySelector(".sheetbody").scrollTop = 0;
+      this.look(this.dialog.querySelector(".lane.sel"));
+      clearInterval(this.timer);
+      this.timer = window.setInterval(() => this.follow(), 120);
+    }
+    /** Brings a part into view on the ruler. */
+    look(lane) {
+      lane?.scrollIntoView({ inline: "center", block: "nearest" });
+    }
+    timer = 0;
+    lane = -1;
+    /** While it plays, the line on the ruler and the place named go along. */
+    follow() {
+      const map = this.session.song?.map;
+      if (!this.dialog.open || !map?.found) return clearInterval(this.timer);
+      this.place(map);
+      const at = sectionIndexAt(map, Math.max(map.first, beatAt(map, this.time)));
+      if (at !== this.lane && this.scope === "here") this.look(this.dialog.querySelectorAll(".lane")[at] ?? null);
+      this.lane = at;
+    }
+    /** The line on the ruler, and "from bar and beat". */
+    place(map) {
+      const time2 = this.time;
+      const pos = positionAt(map, timeOfBeat(map, Math.max(map.first, nearestBeat(map, time2))) + 0.01);
+      setText($("meterAt"), t("meterFrom", pos.bar ? `${pos.bar}.${pos.beat}` : "–"));
+      const i = sectionIndexAt(map, Math.max(map.first, beatAt(map, time2)));
+      const p = map.sections[i];
+      const a = boundaryTime(map, p.startBeat);
+      const b = i === map.sections.length - 1 ? map.duration : timeOfBeat(map, p.endBeat);
+      const lane = this.dialog.querySelectorAll(".lane")[i];
+      if (!lane) return;
+      if (this.head.parentElement !== lane) lane.append(this.head);
+      this.head.style.left = `${Math.max(0, Math.min(100, 100 * (time2 - a) / Math.max(0.1, b - a)))}%`;
+      const playing = !!this.session.player?.playing;
+      if (playing !== this.shownPlaying) {
+        this.shownPlaying = playing;
+        $("bMeterPlay").replaceChildren(icon(playing ? "pause" : "play"));
+        $("bMeterPlay").setAttribute("aria-label", t(playing ? "pause" : "play"));
+      }
+    }
+    head = h("i");
+    shownPlaying = null;
+    step(by) {
+      const s = this.session;
+      const map = s.song?.map;
+      if (!map?.found) return;
+      if (s.player?.playing) s.player.pause();
+      s.seek(Math.max(0, timeOfBeat(map, Math.max(map.first, nearestBeat(map, this.time) + by))));
+      this.render();
+    }
+    range(map) {
+      if (this.scope === "all") return void 0;
+      if (this.scope === "here") return { a: timeOfBeat(map, Math.max(map.first, nearestBeat(map, this.time))), b: map.duration };
+      const p = map.sections[this.part];
+      return { a: timeOfBeat(map, p.startBeat), b: this.part === map.sections.length - 1 ? map.duration : boundaryTime(map, p.endBeat) };
+    }
+    current(map) {
+      if (this.scope === "here") return sigAt(map, Math.max(map.first, nearestBeat(map, this.time)));
+      const [from, to] = this.scope === "all" ? [map.first, Infinity] : [map.sections[this.part].startBeat, map.sections[this.part].endBeat];
+      const all = sigsIn(map, from, to);
+      return all.length === 1 ? all[0] : null;
+    }
+    apply(sig) {
+      const s = this.session;
+      const song = s.song;
+      if (!song?.map.found) return;
+      const at = this.range(song.map);
+      const next = setSignature(song.analysis, song.fixes, sig, at, this.scope === "here");
+      if (JSON.stringify(next) !== JSON.stringify(song.fixes)) s.setFixes(next);
+      const map = s.song.map;
+      this.part = Math.min(this.part, map.sections.length - 1);
+      this.message = "";
+      if (sig && this.scope === "part") {
+        const p = map.sections[this.part];
+        const last = map.bars.filter((b) => b.beat >= p.startBeat && b.beat < p.endBeat).pop();
+        if (last && last.bpb !== sig.top && this.part < map.sections.length - 1) this.message = t("meterUneven", sigText(sig));
+      }
+      this.render();
+    }
+    useHeard(list2) {
+      const s = this.session;
+      const song = s.song;
+      if (!song) return;
+      s.setFixes(heardFixes(song.analysis, song.fixes, list2));
+      this.message = t("meterUsed");
+      this.render();
+    }
+    render() {
+      const s = this.session;
+      const song = s.song;
+      const map = song?.map;
+      if (!song || !map?.found) {
+        if (this.dialog.open) this.dialog.close();
+        return;
+      }
+      this.part = Math.min(this.part, map.sections.length - 1);
+      const now = this.current(map);
+      this.strip(map);
+      const idea = suggestion(song.analysis, map, song.fixes);
+      $("meterHint").hidden = !idea;
+      if (idea)
+        $("meterHint").replaceChildren(
+          h("span", {}, t("meterSounds", heardText(idea))),
+          h("button", { type: "button", class: "btn", id: "bMeterUse", onclick: () => this.useHeard(idea) }, t("offerUse"))
+        );
+      const scopes = [
+        ...map.sections.length > 1 ? [["part", shownName(map.sections[this.part])]] : [],
+        ["here", t("meterHere")],
+        ["all", t("meterAll")]
+      ];
+      $("meterScope").replaceChildren(
+        ...scopes.map(
+          ([k, text3]) => h("button", { type: "button", "data-scope": k, "aria-pressed": String(this.scope === k), onclick: () => (this.scope = k, this.message = "", this.lane = -1, this.render(), this.follow()) }, text3)
+        )
+      );
+      $("meterPlace").hidden = this.scope !== "here";
+      this.shownPlaying = null;
+      this.place(map);
+      const plain2 = (sig) => ({ top: sig.top, unit: sig.unit });
+      const is = (sig) => !!now && now.top === sig.top && now.unit === sig.unit;
+      const odd = !!now && !COMMON.some(is);
+      $("meterSigs").replaceChildren(
+        ...COMMON.map((sig) => h("button", { type: "button", "data-sig": sigText(sig), "aria-pressed": String(is(sig) && !this.other), onclick: () => (this.other = false, this.apply(plain2(sig))) }, sigText(sig))),
+        h("button", { type: "button", "data-sig": "other", "aria-pressed": String(this.other || odd), onclick: () => (this.other = !this.other, odd && now && (this.own = plain2(now)), this.render()) }, odd && now ? sigText(now) : t("meterOther"))
+      );
+      $("meterOwn").hidden = !this.other;
+      if (this.other) {
+        const change2 = (by) => () => {
+          this.own = { ...this.own, top: Math.max(1, Math.min(16, this.own.top + by)) };
+          this.render();
+        };
+        $("meterOwn").replaceChildren(
+          h("button", { type: "button", class: "btn icon", "aria-label": t("meterFewer"), onclick: change2(-1) }, icon("minus")),
+          h("b", { id: "meterTop" }, sigText(this.own)),
+          h("button", { type: "button", class: "btn icon", "aria-label": t("meterMore"), onclick: change2(1) }, icon("plus")),
+          h("div", { class: "seg" }, ...[4, 8].map((unit) => h("button", { type: "button", "aria-pressed": String(this.own.unit === unit), onclick: () => (this.own = { ...this.own, unit }, this.render()) }, `/${unit}`))),
+          h("button", { type: "button", class: "btn primary", id: "bMeterOwn", onclick: () => this.apply(this.own) }, t("meterSet"))
+        );
+      }
+      const ways = now ? groupings(now) : [];
+      $("meterGroups").hidden = !ways.length || this.other;
+      if (ways.length) {
+        const mine = (now.groups ?? usualGroups(now) ?? []).join("+");
+        const plainOne = now.unit === 4 ? [h("button", { type: "button", "aria-pressed": String(!now.groups), onclick: () => this.apply(plain2(now)) }, t("meterEven"))] : [];
+        $("meterGroupSeg").replaceChildren(
+          ...plainOne,
+          ...ways.map((g) => h("button", { type: "button", "data-groups": g.join("+"), "aria-pressed": String(g.join("+") === mine), onclick: () => this.apply({ ...plain2(now), groups: g }) }, g.join(" + ")))
+        );
+      }
+      $("bMeterUndo").disabled = !song.history.size;
+      $("bMeterHeard").disabled = !song.fixes.meters && song.fixes.bpb === void 0;
+      setText($("meterMsg"), this.message);
+    }
+    /** The parts as a ruler: signatures above, tempo below. */
+    strip(map) {
+      const root = $("meterStrip");
+      const left = root.scrollLeft;
+      const changes = sigChanges(map);
+      let shown = 0;
+      root.replaceChildren(
+        ...map.sections.map((p, i) => {
+          const a = boundaryTime(map, p.startBeat);
+          const b = i === map.sections.length - 1 ? map.duration : timeOfBeat(map, p.endBeat);
+          const at = (x) => `left:${Math.max(0, Math.min(100, 100 * (x - a) / Math.max(0.1, b - a)))}%`;
+          const flags = changes.filter((c) => c.beat >= (i ? p.startBeat : -Infinity) && c.beat < p.endBeat);
+          const mid = (a + b) / 2;
+          const bpm = Math.round(localBpm(map, mid));
+          const tempo = !shown || Math.abs(bpm / shown - 1) > 0.02;
+          if (tempo) shown = bpm;
+          const bars = barsIn(map, p);
+          return h(
+            "button",
+            {
+              type: "button",
+              class: `lane${i === this.part && this.scope === "part" ? " sel" : ""}`,
+              "data-part": i,
+              "aria-pressed": String(i === this.part && this.scope === "part"),
+              "aria-label": `${t("partLabel", shownName(p), bars)}, ${sigsIn(map, p.startBeat, p.endBeat).map(sigText).join(", ")}, ${bpm} ${t("bpm")}`,
+              style: `--sec: var(${sectionVar(p.label)}); flex-grow: ${Math.max(1, b - a)}`,
+              onclick: () => {
+                this.part = i;
+                this.scope = "part";
+                this.message = "";
+                this.render();
+              }
+            },
+            h("span", { class: "flags" }, ...flags.map((c, k) => h("em", { style: k || c.beat > p.startBeat + 1 ? at(c.t) : "left:0" }, sigText(c.sig)))),
+            h("span", { class: "tile" }, h("b", {}, shownName(p)), h("small", {}, t("barsCount", bars))),
+            h("span", { class: "speed" }, tempo ? `♩ ${bpm}` : "")
+          );
+        })
+      );
+      root.scrollLeft = left;
+    }
+  };
+  var heardText = (list2) => list2.map(sigText).filter((x, i, all) => x !== all[i - 1]).join(" → ");
+  function heardFixes(a, fixes, list2) {
+    if (list2.length === 1 && list2[0].unit === 4) return setSignature(a, fixes, { top: list2[0].top, unit: 4 });
+    let out = fixes;
+    for (const x of list2) out = setSignature(a, out, { top: x.top, unit: x.unit }, { a: x.a, b: a.duration }, true);
+    return out;
+  }
+  var partSigs = (map, from, to) => sigsIn(map, from, to).map(sigText).join(" ");
+
+  // src/ui/pads.ts
+  var Pads = class {
+    constructor(root) {
+      this.root = root;
+    }
+    shape = "";
+    lit = -2;
+    /** `beat` is 0-based, or -1 for none. */
+    show(bpb, beat, groups) {
+      const shape = `${bpb}:${groups ?? ""}`;
+      if (shape !== this.shape) {
+        this.shape = shape;
+        this.lit = -2;
+        this.root.classList.toggle("dense", bpb > 4);
+        this.root.classList.toggle("many", bpb > 7);
+        this.root.classList.toggle("two", bpb > 9);
+        this.root.style.setProperty("--n", String(Math.ceil(bpb / 2)));
+        this.root.replaceChildren(
+          ...Array.from({ length: bpb }, (_, i) => h("div", { class: i === 0 ? "pad one" : groups && !leads(groups, i) ? "pad light" : groups ? "pad lead" : "pad", "aria-hidden": "true" }, String(i + 1)))
+        );
+      }
+      if (beat !== this.lit) {
+        this.root.children[this.lit]?.classList.remove("on");
+        this.lit = beat;
+        this.root.children[beat]?.classList.add("on");
+      }
+      this.root.setAttribute("aria-label", t("beatOf", Math.max(1, beat + 1), bpb));
     }
   };
 
@@ -6756,6 +7844,11 @@
           } else {
             g.globalAlpha = this.opts.editing ? 0.6 : 0.28;
             g.fillRect(x - (this.opts.editing ? 1 : 0.5), top, this.opts.editing ? 2 : 1, bottom - top);
+            if (bar) {
+              const k = (n - bar.beat) % bar.bpb;
+              const wide = X(timeOfBeat(map, n - k + bar.bpb)) - X(timeOfBeat(map, n - k));
+              if (!leads(bar.groups, k) || k * wide / bar.bpb < 30 || wide / bar.bpb < 12 && k % 4) continue;
+            }
             g.globalAlpha = 0.7;
             g.beginPath();
             g.arc(x, bottom + 7, 2.5, 0, Math.PI * 2);
@@ -6908,7 +8001,7 @@
         head: 0.5,
         editing: true,
         onGrab: () => this.stopCheck(),
-        onMove: (time, final, how) => this.move(time, final, how)
+        onMove: (time2, final, how) => this.move(time2, final, how)
       });
       this.wave.onZoom = (span) => this.bars = span / this.barSeconds();
       this.map = new SongMap($("fixMap"), (i) => this.jump(i));
@@ -6941,6 +8034,9 @@
     /** The grid on screen: a refined one numbers its beats differently. */
     grid = null;
     onClose = () => {
+    };
+    /** Opens the time signatures over this. */
+    openMeter = () => {
     };
     get open() {
       return this.dialog.open;
@@ -6992,6 +8088,7 @@
         $("bMore").setAttribute("aria-expanded", String(!more.hidden));
         if (!more.hidden) more.scrollIntoView({ block: "nearest" });
       };
+      $("fixMeter").onclick = () => (this.stopCheck(), this.openMeter());
       $("bHalf").onclick = () => this.factor(0.5);
       $("bDoubt").onclick = () => {
         const song = this.session.song;
@@ -7093,7 +8190,7 @@
       $("bNearEnd").hidden = !this.toCheck || !map.found;
       $("fixMoved").hidden = this.moved !== song.history.size || !this.moved;
       this.renderMeter();
-      const doubt = map.found && song.fixes.factor === 1 && song.fixes.period === void 0 ? tempoDoubt(song.analysis) : null;
+      const doubt = map.found && song.fixes.factor === 1 && song.fixes.period === void 0 && !song.fixes.meters ? tempoDoubt(song.analysis) : null;
       $("fixDoubt").hidden = !doubt;
       if (doubt) {
         setText($("fixDoubtText"), t(doubt === 0.5 ? "doubtHalf" : "doubtDouble"));
@@ -7105,11 +8202,11 @@
       setText($("listenText"), t(this.check ? "stopListen" : "listen"));
       $("listenIcon").setAttribute("href", this.check ? "#i-pause" : "#i-play");
       $("bFixUndo").disabled = !song.history.size;
-      $("bBack").disabled = !(song.fixes.anchors.length || song.fixes.factor !== 1 || song.fixes.period || song.fixes.slide);
+      $("bBack").disabled = !(song.fixes.anchors.length || factorOf(song.fixes) !== 1 || song.fixes.period || song.fixes.slide || song.fixes.under);
       $("bHalf").disabled = !map.found;
       $("bDouble").disabled = !map.found;
-      $("bHalf").setAttribute("aria-pressed", String(song.fixes.factor === 0.5));
-      $("bDouble").setAttribute("aria-pressed", String(song.fixes.factor === 2));
+      $("bHalf").setAttribute("aria-pressed", String(factorOf(song.fixes) === 0.5));
+      $("bDouble").setAttribute("aria-pressed", String(factorOf(song.fixes) === 2));
       for (const id of ["bOne", "bEarlier", "bLater", "bListen"])
         $(id).disabled = !map.found;
       const pins = map.pins.filter((p) => !p.tap);
@@ -7124,30 +8221,12 @@
       );
       this.draw();
     }
-    /** The time signature, for a song heard in the wrong one. */
+    /** The time signature has a sheet of its own; it opens over this one. */
     renderMeter() {
-      const song = this.session.song;
-      const map = song.map;
-      $("fixMeter").hidden = !map.found;
-      const choices = [[3, "3/4"], [4, "4/4"], [6, "6/8"]];
-      if (map.bpb === 2 || mainMeter(song.analysis) === 2) choices.unshift([2, "2/4"]);
-      const seg2 = $("fixMeterSeg");
-      const focused = Array.from(seg2.children).indexOf(document.activeElement);
-      seg2.replaceChildren(
-        ...choices.map(
-          ([bpb, label]) => h("button", { type: "button", "aria-pressed": String(map.bpb === bpb), "data-bpb": bpb, onclick: () => this.meter(bpb) }, label)
-        )
-      );
-      if (focused >= 0) seg2.children[focused]?.focus();
-    }
-    meter(bpb) {
-      const s = this.session;
-      const song = s.song;
-      if (!song || song.map.bpb === bpb) return;
-      this.stopCheck();
-      s.setFixes(setBpbOf(song.fixes, bpb, song.analysis));
-      this.pin = void 0;
-      this.render();
+      const map = this.session.song.map;
+      const b = $("fixMeter");
+      b.hidden = !map.found;
+      if (map.found) setText(b, `${t("meterTitle")}: ${partSigs(map, map.first, Infinity)}`);
     }
     draw() {
       if (!this.raf) this.raf = requestAnimationFrame(() => this.frame());
@@ -7160,17 +8239,17 @@
       if (!song || !p || !this.dialog.open) return;
       const st = p.state();
       const live = st.playing;
-      const time = live ? st.t : this.view;
-      this.wave.draw(time);
+      const time2 = live ? st.t : this.view;
+      this.wave.draw(time2);
       const map = song.map;
-      const pos = map.found ? positionAt(map, time + 0.012) : null;
-      this.pads.show(pos?.bpb ?? map.bpb, pos?.beat ? pos.beat - 1 : -1);
+      const pos = map.found ? positionAt(map, time2 + 0.012) : null;
+      this.pads.show(pos?.bpb ?? map.bpb, pos?.beat ? pos.beat - 1 : -1, pos ? groupsAt(map, time2) : void 0);
       if (map.found) {
         const i = sectionIndexAt(map, Math.max(map.first, pos.n));
         const part = map.sections[i];
         if (part) {
           const a = timeOfBeat(map, part.startBeat);
-          this.map.progress(i, (time - a) / Math.max(0.1, timeOfBeat(map, part.endBeat) - a));
+          this.map.progress(i, (time2 - a) / Math.max(0.1, timeOfBeat(map, part.endBeat) - a));
         }
       }
       if (live) this.draw();
@@ -7180,27 +8259,27 @@
       }
     }
     /* ---------- Moving the music under the line ---------- */
-    move(time, final, how) {
+    move(time2, final, how) {
       cancelAnimationFrame(this.glide);
       this.stopCheck();
       this.exact = false;
       this.pin = void 0;
       if (!final) {
-        this.view = time;
+        this.view = time2;
         this.draw();
         return;
       }
       const song = this.session.song;
       if (!song) return;
       if (how === "tap") {
-        const hit = snapToHit(time, clearHits(song.analysis), 22 / this.wave.pps);
-        this.glideTo(this.session.prefs.magnet ? hit : time);
+        const hit = snapToHit(time2, clearHits(song.analysis), 22 / this.wave.pps);
+        this.glideTo(this.session.prefs.magnet ? hit : time2);
       } else {
-        this.view = time;
+        this.view = time2;
         const reach = Math.min(0.07, 8 / this.wave.pps);
-        const hit = this.session.prefs.magnet ? snapToHit(time, clearHits(song.analysis), reach) : time;
-        this.exact = hit === time && reach < 0.07;
-        if (hit !== time) this.glideTo(hit);
+        const hit = this.session.prefs.magnet ? snapToHit(time2, clearHits(song.analysis), reach) : time2;
+        this.exact = hit === time2 && reach < 0.07;
+        if (hit !== time2) this.glideTo(hit);
         else this.draw();
       }
     }
@@ -7390,7 +8469,7 @@
       const song = s.song;
       if (!song) return;
       this.stopCheck();
-      s.setFixes(setFactor(song.analysis, song.fixes, song.fixes.factor === f ? 1 : f));
+      s.setFixes(setFactor(song.analysis, song.fixes, factorOf(song.fixes) === f ? 1 : f));
       this.pin = void 0;
       this.render();
     }
@@ -7464,7 +8543,7 @@
       this.hint = "fixCheck";
       this.toCheck = true;
       this.moved = 0;
-      toast(t("tapDone", result.used));
+      toast(t(result.gone ? "tapDoneGone" : "tapDone", result.used));
       const map = s.song.map;
       if (map.found) {
         const bar = map.bars[Math.max(0, barIndexOf(map, nearestBeat(map, this.view)))];
@@ -7525,7 +8604,7 @@
       this.wave = new WaveView($("wave"), {
         head: 0.25,
         editing: false,
-        onMove: (time, final, how) => this.scrub(time, final, how)
+        onMove: (time2, final, how) => this.scrub(time2, final, how)
       });
       this.wave.onResize = () => this.fitWave();
       this.bind();
@@ -7552,6 +8631,7 @@
       $("bSections").onclick = () => this.hooks.openSections();
       $("bSettings").onclick = () => this.hooks.openSettings();
       $("bTempo").onclick = () => this.hooks.openSpeed();
+      $("bSig").onclick = () => this.hooks.openMeter();
       $("bSlower").onclick = () => s.setSpeed(s.speed - 2);
       $("bFaster").onclick = () => s.setSpeed(s.speed + 2);
       const slider2 = $("speed");
@@ -7662,14 +8742,14 @@
       s.seek(timeOfBeat(map, bar.beat));
       this.refresh();
     }
-    scrub(time, final, how) {
+    scrub(time2, final, how) {
       const s = this.session;
       const map = s.song?.map;
-      if (!final) this.preview = time;
+      if (!final) this.preview = time2;
       else {
         this.preview = null;
-        let to = time;
-        if (how === "tap" && map?.found) to = timeOfBeat(map, nearestBeat(map, time));
+        let to = time2;
+        if (how === "tap" && map?.found) to = timeOfBeat(map, nearestBeat(map, time2));
         s.seek(to);
       }
       this.refresh();
@@ -7702,9 +8782,9 @@
       let title = "";
       let sub = "";
       if (rec) {
-        const demo = rec.id === DEMO_ID;
-        title = demo ? t("demoTitle") : rec.title;
-        sub = demo ? t("demoArtist") : [rec.artist, rec.duration ? formatTime(rec.duration) : ""].filter(Boolean).join(" · ");
+        const demo = isDemo(rec.id);
+        title = demo ? t(rec.id === DEMO2_ID ? "demo2Title" : "demoTitle") : rec.title;
+        sub = demo ? t(rec.id === DEMO2_ID ? "demo2Artist" : "demoArtist") : [rec.artist, rec.duration ? formatTime(rec.duration) : ""].filter(Boolean).join(" · ");
       } else if (status.kind === "loading" || status.kind === "error") {
         title = status.kind === "loading" && status.demo ? t("demoTitle") : status.title;
       }
@@ -7839,9 +8919,9 @@
       const s = this.session;
       const song = s.song;
       const map = song?.map;
-      const time = this.preview ?? state?.t ?? 0;
+      const time2 = this.preview ?? state?.t ?? 0;
       const found = !!map?.found;
-      const pos = found ? positionAt(map, time + 5e-3) : null;
+      const pos = found ? positionAt(map, time2 + 5e-3) : null;
       const counting = state?.count !== void 0;
       const big = $("countBig");
       big.hidden = !counting;
@@ -7852,7 +8932,7 @@
       if (key !== this.bpmKey) {
         this.bpmKey = key;
         this.paintPresets(wanted);
-        const bpm = found ? localBpm(map, time) * (wanted / 100) : 0;
+        const bpm = found ? localBpm(map, time2) * (wanted / 100) : 0;
         setText($("bpm"), bpm ? String(Math.round(bpm)) : "–");
         setText($("pct"), preparing ? t("speedPreparing", wanted) : `${wanted}%`);
         $("bTempo").classList.toggle("busy", preparing);
@@ -7867,6 +8947,7 @@
         setText($("barBeat"), "–");
         setText($("barWord"), t("barWord"));
         this.pads.show(map?.bpb ?? 4, -1);
+        $("bSig").hidden = true;
         $("pads").classList.remove("fill", "silent");
         now.classList.remove("fillnow", "soon", "unsure");
         return;
@@ -7878,14 +8959,14 @@
       now.style.setProperty("--sec", `var(${sectionVar(part.label)})`);
       const start2 = boundaryTime(map, part.startBeat);
       const end = i === map.sections.length - 1 ? map.duration : timeOfBeat(map, part.endBeat);
-      this.map.progress(i, (time - start2) / Math.max(0.1, end - start2));
+      this.map.progress(i, (time2 - start2) / Math.max(0.1, end - start2));
       const L = s.loop;
       const inLoop = !!L && n >= L.from && n < L.to;
       const barNow = barIndexOf(map, n);
       const barsUntil = (beat) => Math.max(1, barIndexOf(map, beat - 1) - barNow + 1);
       const nextPart = map.sections[i + 1];
       const change2 = nextPart && (!inLoop || part.endBeat < L.to) ? nextPart : void 0;
-      const silent = !!state?.playing && !!L && isSilentBar(map, loopTimes(map, L), state.pass, time, s.prefs.silentEvery);
+      const silent = !!state?.playing && !!L && isSilentBar(map, loopTimes(map, L), state.pass, time2, s.prefs.silentEvery);
       let line;
       let fill = false;
       let soon = false;
@@ -7919,13 +9000,31 @@
       pads.classList.toggle("fill", fill);
       pads.classList.toggle("silent", silent);
       const lit = counting ? state.count - 1 : pos.beat ? pos.beat - 1 : -1;
-      this.pads.show(counting ? bpbAt(map, time) : pos.bpb, lit);
+      this.pads.show(counting ? bpbAt(map, time2) : pos.bpb, lit, groupsAt(map, time2));
+      const sig = sigText(sigAt(map, n));
+      const b = $("bSig");
+      b.hidden = false;
+      if (b.textContent !== sig) {
+        setText(b, sig);
+        b.setAttribute("aria-label", t("meterOpen", sig));
+      }
       if (state?.playing && part.label && this.lastAnnounced !== `${i}`) {
         this.lastAnnounced = `${i}`;
         announce(shownName(part));
       }
     }
   };
+
+  // src/ui/helpers.ts
+  var localBpmAt = localBpm;
+  function nearestBarBeat(map, t2) {
+    const n = nearestBeat(map, t2);
+    const i = Math.max(0, barIndexOf(map, n));
+    const here = map.bars[i];
+    const next = map.bars[i + 1];
+    if (!here) return n;
+    return next && next.beat - n < n - here.beat ? next.beat : here.beat;
+  }
 
   // src/ui/sheets.ts
   var LABELS = ["Intro", "Verse", "Pre-chorus", "Chorus", "Bridge", "Break", "Solo", "Outro", "Song"];
@@ -7973,7 +9072,7 @@
       this.shareChanged = shareChanged;
       $("bClimbOpen").onclick = openClimb;
       $("bClimbOpen2").onclick = openClimb;
-      for (const id of ["dSongs", "dSpeed", "dSections", "dSettings", "dMe", "dSay", "dCard"]) {
+      for (const id of ["dSongs", "dSpeed", "dSections", "dSettings", "dMe", "dSay", "dCard", "dMeter"]) {
         const d = dialog(id);
         d.addEventListener("click", (e) => {
           if (e.target === d || e.target.closest("[data-close]")) d.close();
@@ -8004,6 +9103,9 @@
     missed = false;
     /** The time signature last shown, kept in place while the song is loaded again. */
     meter = null;
+    /** Opens the time signatures, for one part or the one being played. */
+    openMeter = () => {
+    };
     render() {
       if (dialog("dSections").open) this.renderSections();
       if (dialog("dSettings").open) this.renderSettings();
@@ -8017,9 +9119,9 @@
     }
     speedReadout(pct) {
       const map = this.session.song?.map;
-      const time = this.session.player?.state().t ?? 0;
+      const time2 = this.session.player?.state().t ?? 0;
       setText($("speedBig"), `${pct}%`);
-      const bpm = map?.found ? Math.round(localBpmAt(map, time) * (pct / 100)) : 0;
+      const bpm = map?.found ? Math.round(localBpmAt(map, time2) * (pct / 100)) : 0;
       setText($("speedBigSub"), bpm ? `${bpm} ${t("bpm")}` : "");
       $("speed2").style.setProperty("--fill", `${(pct - 50) / 75 * 100}%`);
       for (const b of $("presets2").children) b.setAttribute("aria-pressed", String(+b.dataset.speed === pct));
@@ -8041,9 +9143,9 @@
         s.setPrefs(change2);
         this.render();
       };
-      const time = s.player?.state().t ?? 0;
+      const time2 = s.player?.state().t ?? 0;
       const bars = (n) => {
-        return map?.bars.length ? barBeats(map, time, n) : null;
+        return map?.bars.length ? barBeats(map, time2, n) : null;
       };
       const which = [1, 2, 4].find((n) => {
         const i = s.loop && map ? barIndexOf(map, s.loop.from) : -1;
@@ -8084,8 +9186,8 @@
         setText($("bSplit"), t("noBeatShort"));
         return;
       }
-      const time = s.player?.state().t ?? 0;
-      const here = sectionIndexAt(map, Math.max(map.first, nearestBeat(map, time + 0.02)));
+      const time2 = s.player?.state().t ?? 0;
+      const here = sectionIndexAt(map, Math.max(map.first, nearestBeat(map, time2 + 0.02)));
       const apply = (next) => {
         this.partMsg = next ? "" : t("moveNoRoom");
         if (next) s.setFixes(next);
@@ -8111,11 +9213,11 @@
           const row = h(
             "li",
             { class: i === here ? "partrow cur" : "partrow", style: `--sec: var(${sectionVar(part.label)})` },
-            h("div", { class: "parthead" }, select, h("span", { class: "bars" }, bars > 1 ? t("partBars", first, first + bars - 1) : t("partBarOne", first)))
+            h("div", { class: "parthead" }, select, h("span", { class: "bars" }, bars > 1 ? t("partBars", first, first + bars - 1) : t("partBarOne", first)), h("button", { type: "button", class: "btn partsig", "aria-label": t("meterOpen", partSigs(map, part.startBeat, part.endBeat)), onclick: () => (dialog("dSections").close(), this.openMeter(i)) }, partSigs(map, part.startBeat, part.endBeat)))
           );
           if (i > 0) {
             const move = (label, short, name, to, before) => {
-              const b = h("button", { type: "button", class: "btn", "aria-label": `${t("startLabel")}: ${t(label)}`, onclick: () => apply(moveSectionStart(s.song.map, s.song.fixes, i, to())) });
+              const b = h("button", { type: "button", class: "btn", "aria-label": `${t("startLabel")}: ${t(label)}`, onclick: () => apply(movePart(s.song.analysis, s.song.map, s.song.fixes, i, to())) });
               if (before) b.append(icon(name), short);
               else b.append(short, icon(name));
               return b;
@@ -8144,7 +9246,7 @@
           return row;
         })
       );
-      const bar = barIndexOf(map, nearestBarBeat(map, time)) + 1;
+      const bar = barIndexOf(map, nearestBarBeat(map, time2)) + 1;
       $("bSplit").disabled = false;
       setText($("bSplit"), t("split", Math.max(1, bar)));
       $("bPartUndo").disabled = !song.history.size;
@@ -8208,7 +9310,7 @@
       const onOff = (label, value, change2) => seg(label, value, [[false, t("off")], [true, t("on")]], change2);
       const song = s.song;
       const map = song?.map;
-      if (song && map?.found) this.meter = { bpb: map.bpb, two: map.bpb === 2 || mainMeter(song.analysis) === 2 };
+      if (song && map?.found) this.meter = partSigs(map, map.first, Infinity);
       else if (song || s.status.kind === "error") this.meter = null;
       const meter = this.meter;
       rebuild(
@@ -8251,19 +9353,7 @@
           (countBars) => set({ countBars, countIn: p.countIn ? countBars : 0 })
         ),
         onOff(t("countEvery"), p.countEvery, (countEvery) => set({ countEvery, countIn: countEvery ? p.countBars : p.countIn })),
-        ...meter ? [
-          seg(t("timeSig"), meter.bpb, [
-            // Two beats to the bar is offered only where the song was heard that way.
-            ...meter.two ? [[2, "2/4"]] : [],
-            [3, "3/4"],
-            [4, "4/4"],
-            [6, "6/8"]
-          ], (bpb) => {
-            if (!song) return;
-            s.setFixes(setBpbOf(song.fixes, bpb, song.analysis));
-            this.renderSettings();
-          })
-        ] : [],
+        ...meter ? [h("button", { type: "button", class: "btn wide", id: "bSetMeter", onclick: () => (dialog("dSettings").close(), this.openMeter()) }, `${t("meterTitle")}: ${meter}`)] : [],
         onOff(t("fillCue"), p.fillCue, (fillCue) => set({ fillCue })),
         h("p", { class: "note" }, t("fillCueHint")),
         seg(t("waveBars"), p.waveBars, [[0, t("auto")], [2, "2"], [4, "4"], [8, "8"]], (waveBars) => set({ waveBars })),
@@ -8449,7 +9539,7 @@ Use "low" confidence and null values when you don't really know the song. Never 
       if (!this.dialog.open) this.dialog.showModal();
       st.card = readCard((await this.store.meta(rec.id)).card);
       this.render();
-      if (rec.id !== DEMO_ID && (typed || !st.card && !st.matches)) void this.find(typed);
+      if (!isDemo(rec.id) && (typed || !st.card && !st.matches)) void this.find(typed);
     }
     /** The card changed on another device. */
     async refresh(id) {
@@ -8527,7 +9617,7 @@ Use "low" confidence and null values when you don't really know the song. Never 
       const { fixes } = this.session.song;
       let label = t("useBpm", check.bpm);
       if (fixes.anchors.length) {
-        const next = check.factor === 2 ? fixes.factor / 2 : check.factor === 0.5 ? fixes.factor * 2 : 0;
+        const next = check.factor === 2 ? factorOf(fixes) / 2 : check.factor === 0.5 ? factorOf(fixes) * 2 : 0;
         if (next !== 0.5 && next !== 1 && next !== 2) return false;
         label = t(check.factor === 2 ? "halfTime" : "doubleTime");
       }
@@ -8538,7 +9628,7 @@ Use "low" confidence and null values when you don't really know the song. Never 
       const s = this.session.song;
       if (!s) return;
       let fixes = s.fixes;
-      const next = check.factor === 2 ? fixes.factor / 2 : check.factor === 0.5 ? fixes.factor * 2 : 0;
+      const next = check.factor === 2 ? factorOf(fixes) / 2 : check.factor === 0.5 ? factorOf(fixes) * 2 : 0;
       if (next === 0.5 || next === 1 || next === 2) fixes = setFactor(s.analysis, fixes, next);
       else {
         const map = s.map;
@@ -8594,7 +9684,7 @@ Use "low" confidence and null values when you don't really know the song. Never 
       const body = $("cardBody");
       const scroll = body.scrollTop;
       const nodes = [];
-      if (rec.id === DEMO_ID) nodes.push(h("p", { class: "note" }, t("ownOnly")));
+      if (isDemo(rec.id)) nodes.push(h("p", { class: "note" }, t("ownOnly")));
       else {
         nodes.push(this.head());
         if (st.phase === "searching") nodes.push(this.busy("cardSearching"));
@@ -9074,8 +10164,8 @@ Use "low" confidence and null values when you don't really know the song. Never 
         }
       }
       if (pick < 0) {
-        const time = s.player?.state().t ?? 0;
-        pick = Math.max(0, map.sections.findIndex((x) => timeOfBeat(map, x.endBeat) > time + 0.1));
+        const time2 = s.player?.state().t ?? 0;
+        pick = Math.max(0, map.sections.findIndex((x) => timeOfBeat(map, x.endBeat) > time2 + 0.1));
       }
       this.select(pick);
       $("dClimb").showModal();
@@ -9899,12 +10989,12 @@ Use "low" confidence and null values when you don't really know the song. Never 
   // src/commands/run.ts
   function songFacts(s) {
     const map = s.song?.map;
-    const time = s.player?.state().t ?? 0;
-    if (!map?.found) return { parts: [], current: 0, time };
+    const time2 = s.player?.state().t ?? 0;
+    if (!map?.found) return { parts: [], current: 0, time: time2 };
     return {
       parts: map.sections.map((x) => ({ label: x.label, start: timeOfBeat(map, x.startBeat) })),
-      current: sectionIndexAt(map, nearestBeat(map, time)),
-      time
+      current: sectionIndexAt(map, nearestBeat(map, time2)),
+      time: time2
     };
   }
   function shiftBeat(s, beats) {
@@ -9926,7 +11016,7 @@ Use "low" confidence and null values when you don't really know the song. Never 
     const song = s.song;
     if (!song || !s.player) return done;
     const found = () => !!s.song?.map.found;
-    const time = () => s.player?.state().t ?? 0;
+    const time2 = () => s.player?.state().t ?? 0;
     const speed = (pct) => {
       s.setSpeed(pct);
       done.push(t("didSpeed", s.speed));
@@ -9965,7 +11055,7 @@ Use "low" confidence and null values when you don't really know the song. Never 
         case "loop_bars": {
           if (!found()) break;
           const n = Math.max(1, Math.min(16, a.bars));
-          const [from, to] = barRange(map, time(), n);
+          const [from, to] = barRange(map, time2(), n);
           s.setLoop({ from: nearestBeat(map, from), to: nearestBeat(map, to) });
           s.seek(from);
           done.push(t("didLoopBars", n));
@@ -9988,7 +11078,7 @@ Use "low" confidence and null values when you don't really know the song. Never 
         case "tempo_delta_bpm":
         case "tempo_target_bpm": {
           if (!found()) break;
-          const bpm = localBpm(map, time());
+          const bpm = localBpm(map, time2());
           const want = a.type === "tempo_target_bpm" ? a.value : bpm * (s.speed / 100) + a.value;
           speed(Math.round(want / bpm * 100));
           break;
@@ -10048,7 +11138,7 @@ Use "low" confidence and null values when you don't really know the song. Never 
   function claudePrompt(s, text3) {
     const song = s.song;
     const map = song.map;
-    const time = s.player?.state().t ?? 0;
+    const time2 = s.player?.state().t ?? 0;
     const context = {
       sections: map.found ? map.sections.map((x, i) => ({
         index: i,
@@ -10056,9 +11146,9 @@ Use "low" confidence and null values when you don't really know the song. Never 
         start: +timeOfBeat(map, x.startBeat).toFixed(1),
         end: +timeOfBeat(map, x.endBeat).toFixed(1)
       })) : [],
-      currentSectionIndex: map.found ? sectionIndexAt(map, nearestBeat(map, time)) : 0,
-      now: +time.toFixed(1),
-      songBpm: map.found ? +localBpm(map, time).toFixed(1) : null,
+      currentSectionIndex: map.found ? sectionIndexAt(map, nearestBeat(map, time2)) : 0,
+      now: +time2.toFixed(1),
+      songBpm: map.found ? +localBpm(map, time2).toFixed(1) : null,
       speedPercent: s.speed,
       playing: !!s.player?.playing,
       repeat: s.prefs.repeat,
@@ -10259,11 +11349,11 @@ Reply with JSON only: {"actions":[...],"reply":"short friendly confirmation in t
       file.onchange = () => {
         const files = Array.from(file.files ?? []);
         file.value = "";
-        const known2 = this.wanted;
+        const known3 = this.wanted;
         this.wanted = null;
         if (!files.length) return;
         d.close();
-        void this.session.addFiles(files, known2 ? { known: known2 } : {}).then((id) => this.check(known2, id));
+        void this.session.addFiles(files, known3 ? { known: known3 } : {}).then((id) => this.check(known3, id));
       };
       $("bDrive").onclick = () => {
         this.showDrive(true);
@@ -10299,8 +11389,8 @@ Reply with JSON only: {"actions":[...],"reply":"short friendly confirmation in t
     all = false;
     off = null;
     /** He asked for one song and another file came: say so. */
-    check(known2, id) {
-      if (known2 && id && id !== known2.id) toast(t("otherFile"), void 0, 8e3, true);
+    check(known3, id) {
+      if (known3 && id && id !== known3.id) toast(t("otherFile"), void 0, 8e3, true);
     }
     get dialog() {
       return $("dSongs");
@@ -10344,7 +11434,7 @@ Reply with JSON only: {"actions":[...],"reply":"short friendly confirmation in t
             "aria-current": id === current ? "true" : void 0,
             onclick: () => {
               this.dialog.close();
-              const joined = !!student && id !== DEMO_ID && sets.add(student.id, id);
+              const joined = !!student && !isDemo(id) && sets.add(student.id, id);
               const say = () => joined && s.song?.record.id === id && toast(t("joined", title, student.name), void 0, 5e3);
               if (id !== current || s.status.kind === "error") void s.open(id, true).then(say);
               else say();
@@ -10360,7 +11450,7 @@ Reply with JSON only: {"actions":[...],"reply":"short friendly confirmation in t
           if (id === current) void s.open(sets.songs(student.id)[0] ?? DEMO_ID, true);
           this.render();
         } }, icon("close"));
-        return h("li", {}, open, id !== DEMO_ID && (mine ? takeOff() : trash(id, title, true)));
+        return h("li", {}, open, !isDemo(id) && (mine ? takeOff() : trash(id, title, true)));
       };
       const away = (r) => {
         const pick = h(
@@ -10382,11 +11472,11 @@ Reply with JSON only: {"actions":[...],"reply":"short friendly confirmation in t
       };
       const list2 = $("songList");
       const focused = Array.from(list2.querySelectorAll("button")).indexOf(document.activeElement);
-      const here = s.songs.filter((r) => r.id !== DEMO_ID);
+      const here = s.songs.filter((r) => !isDemo(r.id));
       const shown = mine ? mine.map((id) => here.find((r) => r.id === id)).filter((r) => !!r) : here;
       this.renderStudents(student?.id ?? null, student?.name ?? "", shown.length, here.length);
       list2.replaceChildren(
-        ...mine ? [] : [row(DEMO_ID, t("demoTitle"), t("demoArtist"))],
+        ...mine ? [] : [row(DEMO_ID, t("demoTitle"), t("demoArtist")), row(DEMO2_ID, t("demo2Title"), t("demo2Artist"))],
         ...shown.map((r) => row(r.id, r.title, sub(r.artist, r.duration), r.cover)),
         ...this.list.elsewhere().map(away)
       );
@@ -10488,7 +11578,7 @@ Reply with JSON only: {"actions":[...],"reply":"short friendly confirmation in t
       const student = hasStudents() ? this.profiles.current : null;
       $("bDrive").hidden = !this.mcp;
       const about = $("bAbout");
-      about.hidden = !this.session.song || this.session.song.record.id === DEMO_ID;
+      about.hidden = !this.session.song || isDemo(this.session.song.record.id);
       setText($("addHint"), student ? t("addHintStudent", student.name) : t(this.list.sharing ? "addHintShared" : "addHint"));
     }
     async remove(id, title, here) {
@@ -10679,6 +11769,7 @@ Reply with JSON only: {"actions":[...],"reply":"short friendly confirmation in t
       openSections: () => sheets.openSections(),
       openSettings: () => sheets.openSettings(),
       openSpeed: () => sheets.openSpeed(),
+      openMeter: () => meter.open(),
       openFix: (tap) => fix.show(tap),
       openMe: () => me.open(),
       openSay: () => say.open(),
@@ -10686,6 +11777,9 @@ Reply with JSON only: {"actions":[...],"reply":"short friendly confirmation in t
       best: (from, to) => climb.bestFor(from, to)
     });
     sheets = new Sheets(session, () => practice.layout(), () => climb.open(), () => hasDb, shareSettled);
+    const meter = new MeterSheet(session);
+    sheets.openMeter = (part) => meter.open(part);
+    fix.openMeter = () => meter.open();
     fix.onClose = () => practice.render();
     profiles.on(() => practice.render());
     let shownTheme = prefs.theme;
@@ -10715,6 +11809,7 @@ Reply with JSON only: {"actions":[...],"reply":"short friendly confirmation in t
         return;
       }
       practice.render();
+      if ($("dMeter").open && change2 !== "status") meter.render();
       if (fix.open) fix.render();
       else if (change2 !== "status") {
         sheets.render();
@@ -10722,7 +11817,20 @@ Reply with JSON only: {"actions":[...],"reply":"short friendly confirmation in t
         card.render();
       }
     });
+    let asked2 = "";
+    const soundsLike = async () => {
+      const song = session.song;
+      if (!song || session.status.kind !== "ready" || isDemo(song.record.id) || asked2 === song.record.id) return;
+      const idea = suggestion(song.analysis, song.map, song.fixes);
+      if (!idea) return;
+      asked2 = song.record.id;
+      if ((await store.meta(asked2)).sigTold) return;
+      await store.changeMeta(asked2, (m) => ({ ...m, sigTold: true }));
+      if (session.song === song) toast(t("meterMaybe", heardText(idea)), { label: t("meterLook"), run: () => meter.open() }, 12e3);
+    };
+    session.on((change2) => change2 === "status" && void soundsLike());
     session.onNotice(({ text: text3, args = [] }) => {
+      if (text3 === "beatGuess" && asked2 === session.song?.record.id) return;
       if (text3 === "continuing") toast(t("continuing"), { label: t("fromStart"), run: () => session.seek(0) });
       else if (text3 === "newUsed") toast(t("newUsed"), { label: t("undo"), run: () => void session.undo() }, 8e3);
       else if (text3 === "adding") toast(t(text3, ...args), void 0, 2e4);
@@ -10817,7 +11925,7 @@ Reply with JSON only: {"actions":[...],"reply":"short friendly confirmation in t
     exposeTestHooks(session, fix, { profiles, songList, sync, climb });
     practice.layout();
     me.ring();
-    const known2 = profiles.start();
+    const known3 = profiles.start();
     void songs.prepare();
     if (hasCommands()) void say.prepare();
     void card.prepare();
@@ -10826,10 +11934,10 @@ Reply with JSON only: {"actions":[...],"reply":"short friendly confirmation in t
     await session.refreshList();
     await afterWelcome();
     if (hasStudents()) {
-      await known2;
+      await known3;
       const who = () => profiles.id === ME ? null : profiles.id;
       session.who = who();
-      sets.begin(session.who, session.songs.filter((s) => s.id !== DEMO_ID));
+      sets.begin(session.who, session.songs.filter((s) => !isDemo(s.id)));
       addEventListener("storage", (e) => e.key === "gl2_sets" && void session.refreshList().then(() => songs.render()));
       profiles.on(() => void session.switchTo(who()));
     }

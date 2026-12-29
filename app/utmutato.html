@@ -84,6 +84,7 @@
       <li><a href="#tempo">Tempó</a></li>
       <li><a href="#ismetles">Ismétlés és részek</a></li>
       <li><a href="#metronom">Metronóm és beszámolás</a></li>
+      <li><a href="#utemmutato">Ütemmutató</a></li>
       <li><a href="#igazitas">Ritmus igazítása</a></li>
       <li><a href="#gyorsulo">Gyorsuló gyakorlás</a></li>
       <li><a href="#haladas">Haladás és napi cél</a></li>
@@ -128,7 +129,7 @@
       <h4>Mi történik utána?</h4>
       <p>Az app megkeresi a ritmust és a részeket. Pár másodperc után már játszhatsz, közben ezt látod: „Már játszhatsz. Pontosítom a ritmust…”. Telefonon ez egy-két percig is eltarthat. Addig hagyd nyitva az appot.</p>
       <p>A címet a fájlból vagy a nevéből veszi (például „Előadó - Cím.mp3”). Átírni így tudod: <b>Dalok</b>, <b>Erről a dalról</b>, írd be a „Dalcím és előadó” mezőbe, majd <b>Mentés</b>.</p>
-      <p>Törölni a dal melletti kukával lehet. Csak az appból törli, az eredeti fájlod megmarad. A <b>Demó ritmus</b> egy próbadal, az mindig ott van.</p>
+      <p>Törölni a dal melletti kukával lehet. Csak az appból törli, az eredeti fájlod megmarad. A két <b>demó</b> próbadal, azok mindig ott vannak.</p>
       <figure>
         <img src="utmutato-dalok.webp" alt="A Dalok lista: fent a Dal hozzáadása az eszközről gomb, alatta a dalok.">
       </figure>
@@ -146,7 +147,7 @@
         <li><b>A dal címe:</b> ide koppintva jön a dallista.</li>
         <li><svg class="u-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h11v3H3zm13 0h5v3h-5zM3 10.5h6v3H3zm8 0h10v3H11zM3 16h13v3H3zm15 0h3v3h-3z"/></svg> <b>Ismétlés és részek</b></li>
         <li><svg class="u-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.6 7.6 0 0 0-1.7-1L15 3h-4l-.4 2.9a7.6 7.6 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1L11 21h4l.4-2.9c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg> <b>Beállítások</b>. Szélesebb telefonon mellette egy <b>?</b> gomb is van, az ezt az útmutatót nyitja.</li>
-        <li><b>A nagy kártya:</b> melyik részben jársz, mi jön utána, és hányadik ütemnél, ütésnél tartasz.</li>
+        <li><b>A nagy kártya:</b> melyik részben jársz, mi jön utána, milyen ütemmutató szerint megy (koppints rá, ha változtatnál), és hányadik ütemnél, ütésnél tartasz.</li>
         <li><b>1 2 3 4:</b> az éppen szóló ütés világít.</li>
         <li><b>Hullámforma:</b> húzd oldalra, hogy lépkedj a dalban. Koppintásra oda ugrik.</li>
         <li><b>Részek sávja:</b> Intró, Verze, Refrén és a többi.</li>
@@ -218,6 +219,22 @@
       <a class="u-up" href="#tartalom">&uarr; Tartalom</a>
     </section>
 
+    <section id="utemmutato">
+      <h3>Ütemmutató</h3>
+      <p>A számláló mellett látod, hogy a dal most 3/4, 4/4, 7/8 vagy más. Koppints rá, ha változtatnál.</p>
+      <figure><img src="utmutato-utemmutato.webp" loading="lazy" alt="Az Ütemmutató ablak: felül a dal részei, fölöttük kis zászlók a 3/4, 4/4 és 7/8 jelzéssel, alatta az ütemmutatók gombjai."></figure>
+      <p>Felül a dal részeit látod, mint egy vonalzót. A zászló ott áll, ahol új ütemmutató kezdődik. Alul a tempó van, ez a felvételé, ezért itt csak látszik.</p>
+      <ol>
+        <li>Válaszd ki, mire vonatkozzon: egy <b>részre</b> (koppints rá), <b>Innentől végig</b>, vagy <b>Az egész dal</b>.</li>
+        <li>Koppints az ütemmutatóra. Ha nincs köztük, a <b>Más</b> gombbal 1-től 16-ig bármennyi ütést beállíthatsz, negyedben vagy nyolcadban.</li>
+        <li>Páratlan ütemnél a <b>Hangsúlyok</b> mondják meg, hogyan számolod, például 2 + 2 + 3. A metronóm is így hangsúlyoz.</li>
+      </ol>
+      <p>Az <b>Innentől végig</b> a legpontosabb: a nyilakkal állj arra az egyre, ahol váltás van. Ha ott a közelben kezdődik egy rész, az is odaigazodik.</p>
+      <p>Ha a dal másnak hangzik, mint aminek az app számolja, szól: „Ez a dal ilyennek hangzik: 3/4 → 4/4 → 7/8.” Az <b>Ezt kérem</b> gombbal elfogadod, a <b>Visszavonás</b> visszahozza a régit. Ez tipp, tévedhet. Ha jó az ütemmutató, de máshol van az egy, a Ritmus igazításában teheted a helyére.</p>
+      <p>Kipróbálni a <b>Demó: változó ütem</b> dalon tudod, a dallista elején.</p>
+      <a class="u-up" href="#tartalom">&uarr; Tartalom</a>
+    </section>
+
     <section id="igazitas">
       <h3>Ritmus igazítása</h3>
       <p>Az app magától találja meg a ritmust, de tévedhet. Ha a kattogás elcsúszik, vagy nem ott van az „egy”, ezt csináld:</p>
@@ -233,7 +250,7 @@
       <h4>Ha ez nem elég: Továbbiak</h4>
       <ul>
         <li><b>Feleannyi kattanás</b> vagy <b>Kétszer annyi kattanás</b>: ha kétszer olyan gyorsan vagy lassan számol, mint te.</li>
-        <li><b>Ütemmutató:</b> 3/4, 4/4 vagy 6/8.</li>
+        <li><b>Ütemmutató:</b> megnyitja az <a href="#utemmutato">ütemmutatókat</a>.</li>
         <li><b>Kopogd le:</b> nyomd meg a <b>Kezdés</b> gombot, koppints minden ütésre a nagy gombon, aztán <b>Ezt használom</b>.</li>
       </ul>
       <figure>
