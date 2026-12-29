@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Groove Lab</title>
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="app.css">
+<meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#F3F3F0"><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-192.png"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Groove Lab"><link rel="icon" href="icon-192.png"><meta property="og:type" content="website"><meta property="og:title" content="Groove Lab"><meta property="og:description" content="Gyakorlóapp dobosoknak: megkeresi a dal ütemét és részeit, lelassítja, ismétli, és metronómmal kísér."><meta property="og:url" content="https://hdmodul.github.io/groove-lab/calmbeat/"><meta property="og:image" content="https://hdmodul.github.io/groove-lab/calmbeat/icon-512.png"><meta name="description" content="Gyakorlóapp dobosoknak: megkeresi a dal ütemét és részeit, lelassítja, ismétli, és metronómmal kísér."><script>if('serviceWorker' in navigator){const s=navigator.serviceWorker;let untouched=true,had=!!s.controller;const line=typeof BroadcastChannel==='undefined'?{postMessage(){}}:new BroadcastChannel('update '+new URL('./',location));let busy=false;
+line.onmessage=e=>{if(e.data==='busy?'){if(window.GROOVE_BUSY&&GROOVE_BUSY())line.postMessage('busy')}else busy=true};
+for(const t of ['pointerdown','keydown'])addEventListener(t,()=>untouched=false,{capture:true,once:true});
+const again=()=>!untouched&&(!window.GROOVE_BUSY||GROOVE_BUSY())?setTimeout(again,1000):location.reload();
+s.addEventListener('controllerchange',()=>{if(had)again();had=true});
+const ask=()=>s.getRegistration().then(r=>{if(!untouched||!s.controller||!r||!r.waiting)return;busy=false;line.postMessage('busy?');setTimeout(()=>{if(!busy&&untouched&&r.waiting)r.waiting.postMessage('take over')},250)}).catch(()=>{});
+for(const ms of [0,400,1200,2500])setTimeout(ask,ms);
+addEventListener('load',()=>s.register('sw.js',{updateViaCache:'none'}).catch(()=>{}))}</script><link rel="stylesheet" href="hello.css">
+</head>
+<body>
+<svg hidden xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M6 4h4.5v16H6zm7.500 0H18v16h-4.500z"/></symbol>
+  <symbol id="i-start" viewBox="0 0 24 24"><path d="M4 4.500h3.500v15H4zM20 5.500v13a1 1 0 0 1-1.550.830l-9.500-6.500a1 1 0 0 1 0-1.660l9.500-6.500A1 1 0 0 1 20 5.500z"/></symbol>
+  <symbol id="i-loop" viewBox="0 0 24 24"><path d="M17 2l4 4-4 4V7H8a3 3 0 0 0-3 3v1H3v-1a5 5 0 0 1 5-5h9zM7 22l-4-4 4-4v3h9a3 3 0 0 0 3-3v-1h2v1a5 5 0 0 1-5 5H7z"/></symbol>
+  <symbol id="i-count" viewBox="0 0 24 24"><path d="M4 5h2.5v14H4zm5 3h2.500v11H9zm5-3h2.500v14H14zm5 6h2.500v8H19z"/></symbol>
+  <symbol id="i-click" viewBox="0 0 24 24"><path d="M9.2 3h5.600l3.700 18h-13zm1.600 2l-1.700 8.500h5.800L13.200 5zM7.900 19h8.200l-.700-3.500H8.600z"/><path d="M13 13l6-8 1.6 1.2-6 8z"/></symbol>
+  <symbol id="i-fix" viewBox="0 0 24 24"><path d="M11 2h2v20h-2zM4 8h3v8H4zm13 0h3v8h-3zM1 11h2v2H1zm20 0h2v2h-2z"/></symbol>
+  <symbol id="i-parts" viewBox="0 0 24 24"><path d="M3 5h11v3H3zm13 0h5v3h-5zM3 10.500h6v3H3zm8 0h10v3H11zM3 16h13v3H3zm15 0h3v3h-3z"/></symbol>
+  <symbol id="i-drum" viewBox="0 0 24 24"><path d="M12 8c5 0 9 1.6 9 3.500v6C21 19.400 17 21 12 21s-9-1.600-9-3.500v-6C3 9.600 7 8 12 8zm0 2c-4 0-7 1-7 1.500s3 1.500 7 1.500 7-1 7-1.500-3-1.500-7-1.500zM3.6 2.400l8 6-1.200 1.6-8-6zm16.800 0l1.200 1.6-8 6-1.200-1.6z"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M19.4 13a7.500 7.500 0 0 0 0-2l2.1-1.6-2-3.500-2.500 1a7.600 7.600 0 0 0-1.700-1L15 3h-4l-.4 2.900a7.600 7.600 0 0 0-1.700 1l-2.500-1-2 3.500L6.6 11a7.500 7.500 0 0 0 0 2l-2.1 1.6 2 3.500 2.500-1c.5.4 1.100.7 1.700 1L11 21h4l.4-2.9c.6-.3 1.200-.6 1.700-1l2.500 1 2-3.500zM13 15.500a3.500 3.500 0 1 1 0-7 3.500 3.500 0 0 1 0 7z"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M6.4 8.6L12 14.2l5.6-5.6L19 10l-7 7-7-7z"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="M15.4 6.4L9.8 12l5.6 5.6L14 19l-7-7 7-7z"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="M8.6 6.4L14.2 12l-5.600 5.600L10 19l7-7-7-7z"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 4L3 10l6 6v-4h5a4 4 0 0 1 0 8h-3v2h3a6 6 0 0 0 0-12H9z"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M4 10.500h16v3H4z"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M10.500 4h3v6.500H20v3h-6.500V20h-3v-6.500H4v-3h6.500z"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M9 3h6l1 2h4v2H4V5h4zM6 9h12l-1 12H7z"/></symbol>
+  <symbol id="i-person" viewBox="0 0 24 24"><path d="M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zm0 2c-4.4 0-8 2.3-8 5.200V21h16v-1.800c0-2.900-3.600-5.200-8-5.200z"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 14.500a3.500 3.500 0 0 0 3.500-3.500V6a3.500 3.500 0 1 0-7 0v5a3.500 3.500 0 0 0 3.500 3.500zM5 11h2a5 5 0 0 0 10 0h2a7 7 0 0 1-6 6.900V21h-2v-3.100A7 7 0 0 1 5 11z"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 19a5 5 0 0 1-.7-9.950A6 6 0 0 1 18 9.6 4.700 4.700 0 0 1 17.300 19zm3.600-3.400l5-5-1.400-1.4-3.600 3.6-1.700-1.7-1.4 1.400z"/></symbol>
+  <symbol id="i-getcloud" viewBox="0 0 24 24"><path d="M7 19a5 5 0 0 1-.7-9.950A6 6 0 0 1 18 9.6 4.700 4.700 0 0 1 17.300 19zm5-2.500l4-4h-2.700V8.500h-2.600v4H8z"/></symbol>
+  <symbol id="i-device" viewBox="0 0 24 24"><path d="M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm0 3v13h10V5z"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M9.5 18.200L3.800 12.500l2.100-2.100 3.600 3.600 8.600-8.600 2.100 2.100z"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M9 4l11-2v13.500a3.500 3.500 0 1 1-2-3.150V6.400L11 7.700v10.800a3.500 3.500 0 1 1-2-3.150z"/></symbol>
+  <symbol id="i-out" viewBox="0 0 24 24"><path d="M13 3h8v8h-2.500V7.300l-8 8-1.800-1.800 8-8H13zM4 6h6v2.500H6.500v9h9V14H18v6H4z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M3 17l7-7 4 4 5-5h-4V6h9v9h-3v-4l-7 7-4-4-5 5z"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M11 5l-7 7 7 7 1.800-1.800-3.900-3.900H20v-2.6H8.900l3.900-3.900z"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M5.6 4.2L12 10.6l6.4-6.4 1.4 1.4-6.4 6.4 6.4 6.4-1.4 1.4-6.4-6.4-6.4 6.4-1.4-1.4 6.4-6.4-6.4-6.4z"/></symbol>
+</svg>
+
+<div id="app" class="app">
+  <header class="bar">
+    <button id="bMe" class="mebtn" type="button"><span></span></button>
+    <button id="bSongs" class="songbtn" type="button">
+      <span class="songtext"><b id="songTitle"></b> <span id="songSub"></span></span>
+      <svg aria-hidden="true"><use href="#i-down"/></svg>
+    </button>
+    <button id="bSections" class="iconbtn" type="button" data-al="sectionsAndLoop"><svg aria-hidden="true"><use href="#i-parts"/></svg></button>
+    <button id="bSettings" class="iconbtn" type="button" data-al="settings"><svg aria-hidden="true"><use href="#i-gear"/></svg></button>
+  </header>
+
+  <main class="practice">
+    <h1 class="sr" data-t="appName"></h1>
+    <div class="deck">
+      <section class="now" id="now">
+        <div class="now-main">
+          <p class="secname" id="secName"></p>
+          <p class="secnext" id="secNext"></p>
+        </div>
+        <div class="now-pos">
+          <b id="barBeat">&nbsp;</b>
+          <span id="barWord" data-t="barWord"></span>
+        </div>
+      </section>
+
+      <div class="padbox">
+        <div class="pads" id="pads" role="img"></div>
+      </div>
+
+      <div class="wavebox">
+        <canvas id="wave" tabindex="0" data-al="waveLabel"></canvas>
+        <div class="countbig" id="countBig" aria-hidden="true" hidden></div>
+        <div class="wavemsg" id="waveMsg" hidden>
+          <p id="waveMsgText"></p>
+          <div class="progress" id="waveProgress" hidden><i></i></div>
+          <button type="button" class="btn" id="waveMsgBtn" hidden></button>
+          <button type="button" class="btn icon" id="waveMsgHide" data-al="hide" hidden><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+        </div>
+      </div>
+
+      <div class="map" id="map" role="group" data-al="mapLabel"></div>
+      <div class="chipsline" id="chipsline"></div>
+    </div>
+
+    <div class="controls">
+      <button type="button" class="stagetitle" id="bStageSong"><span id="stageTitle"></span></button>
+      <div class="climbbar" id="climbBar" role="group" data-al="climb" hidden>
+        <button type="button" class="btn icon" id="bClimbStop" data-al="climbEnd"><svg aria-hidden="true"><use href="#i-stop"/></svg></button>
+        <div class="climbnow">
+          <b id="climbPct"></b>
+          <span class="climbdots" id="climbDots" role="img"></span>
+          <span id="climbInfo"></span>
+        </div>
+        <button type="button" class="btn toofast" id="bTooFast" data-t="tooFast"></button>
+      </div>
+      <div class="tempo">
+        <button type="button" class="btn step" id="bSlower" data-al="slower"><svg aria-hidden="true"><use href="#i-minus"/></svg></button>
+        <button type="button" class="tempoval" id="bTempo">
+          <b><span id="bpm"></span> <small data-t="bpm"></small></b>
+          <span id="pct"></span>
+        </button>
+        <button type="button" class="btn step" id="bFaster" data-al="faster"><svg aria-hidden="true"><use href="#i-plus"/></svg></button>
+        <button type="button" class="toggle" id="bDrums" aria-pressed="false" hidden><svg aria-hidden="true"><use href="#i-drum"/></svg><span id="drumsText"></span></button>
+      </div>
+      <input type="range" class="speedslider" id="speed" min="50" max="125" step="1" value="100" data-al="speed">
+      <div class="presets" id="presets" role="group" data-al="speedPresets"></div>
+      <div class="toggles">
+        <button type="button" class="toggle" id="bLoop" aria-pressed="false"><svg aria-hidden="true"><use href="#i-loop"/></svg><span data-t="loop"></span></button>
+        <button type="button" class="toggle" id="bStartSide"><svg aria-hidden="true"><use href="#i-start"/></svg><span data-t="toStart"></span></button>
+        <button type="button" class="toggle" id="bCount" aria-pressed="false"><svg aria-hidden="true"><use href="#i-count"/></svg><span></span></button>
+        <button type="button" class="toggle" id="bClick" aria-pressed="true"><svg aria-hidden="true"><use href="#i-click"/></svg><span data-t="click"></span></button>
+        <button type="button" class="toggle" id="bFix"><svg aria-hidden="true"><use href="#i-fix"/></svg><span data-t="fixBeat"></span></button>
+      </div>
+      <div class="sidecard" id="sideLoop"></div>
+      <div class="playrow">
+        <button type="button" class="saybtn" id="bSay"><svg aria-hidden="true"><use href="#i-mic"/></svg><span data-t="say"></span></button>
+        <button type="button" class="saybtn" id="bStart"><svg aria-hidden="true"><use href="#i-start"/></svg><span data-t="toStart"></span></button>
+        <button type="button" class="play" id="bPlay">
+          <svg aria-hidden="true"><use id="playIcon" href="#i-play"/></svg>
+          <span id="playText"></span>
+        </button>
+      </div>
+    </div>
+  </main>
+
+  <div class="sharenote top" id="shareNote" role="region" hidden>
+    <span id="shareNoteText" data-t="shareNote"></span>
+    <button type="button" class="btn primary" id="bShareOk" data-t="shareOk"></button>
+  </div>
+
+  <div class="toast" id="toast" role="status" hidden>
+    <span id="toastText"></span>
+    <button type="button" class="btn" id="toastBtn" hidden></button>
+  </div>
+  <div class="sr" id="live" aria-live="polite"></div>
+</div>
+
+<dialog class="sheet" id="dSongs" aria-labelledby="hSongs">
+  <header><h2 id="hSongs" data-t="songsTitle"></h2><button type="button" class="btn" data-close data-t="close"></button></header>
+  <div class="sheetbody">
+    <div class="pane" id="songsPane">
+      <input type="file" id="file" accept="audio/*,.mp3,.wav,.flac,.ogg,.oga,.m4a,.aac,.aif,.aiff,.opus,.webm" multiple hidden>
+      <button type="button" class="btn primary wide" id="bAdd"><svg aria-hidden="true"><use href="#i-plus"/></svg><span data-t="addSong"></span></button>
+      <button type="button" class="btn wide" id="bDrive" hidden><svg aria-hidden="true"><use href="#i-getcloud"/></svg><span data-t="fromDrive"></span></button>
+      <ul class="songlist" id="songList"></ul>
+      <button type="button" class="btn wide" id="bAbout" hidden><svg aria-hidden="true"><use href="#i-note"/></svg><span data-t="aboutSong"></span></button>
+      <p class="note" id="addHint"></p>
+    </div>
+    <div class="pane" id="drivePane" hidden>
+      <button type="button" class="btn" id="bDriveBack"><svg aria-hidden="true"><use href="#i-back"/></svg><span data-t="back"></span></button>
+      <form class="row" id="driveForm">
+        <input type="search" class="text" id="driveQ" data-al="driveSearch" autocomplete="off">
+        <button type="submit" class="btn" data-t="search"></button>
+      </form>
+      <p class="note" id="driveNote" role="status"></p>
+      <ul class="songlist" id="driveList"></ul>
+      <button type="button" class="btn wide" id="bDriveMore" data-t="driveMore" hidden></button>
+    </div>
+  </div>
+</dialog>
+
+<dialog class="sheet" id="dSpeed" aria-labelledby="hSpeed">
+  <header><h2 id="hSpeed" data-t="speed"></h2><button type="button" class="btn" data-close data-t="done"></button></header>
+  <div class="sheetbody">
+    <p class="bigvalue"><b id="speedBig"></b><span id="speedBigSub"></span></p>
+    <input type="range" id="speed2" min="50" max="125" step="1" value="100" data-al="speed">
+    <div class="presets" id="presets2" role="group" data-al="speedPresets"></div>
+    <button type="button" class="btn wide climbopen" id="bClimbOpen2"><svg aria-hidden="true"><use href="#i-up"/></svg><span data-t="climb"></span></button>
+  </div>
+</dialog>
+
+<dialog class="sheet" id="dSections" aria-labelledby="hSections">
+  <header><h2 id="hSections" data-t="sectionsAndLoop"></h2><button type="button" class="btn" data-close data-t="close"></button></header>
+  <div class="sheetbody">
+    <button type="button" class="btn wide climbopen" id="bClimbOpen"><svg aria-hidden="true"><use href="#i-up"/></svg><span data-t="climb"></span></button>
+    <div id="loopOptions"></div>
+    <h3 data-t="parts"></h3>
+    <p class="note" data-t="partsHint"></p>
+    <ul class="partlist" id="partList"></ul>
+    <div class="row">
+      <button type="button" class="btn grow" id="bSplit"></button>
+      <button type="button" class="btn" id="bPartUndo"><svg aria-hidden="true"><use href="#i-undo"/></svg><span data-t="undo"></span></button>
+    </div>
+    <p class="note warn" id="partMsg" role="status"></p>
+  </div>
+</dialog>
+
+<dialog class="sheet" id="dSettings" aria-labelledby="hSettings">
+  <header><h2 id="hSettings" data-t="settings"></h2><button type="button" class="btn" data-close data-t="close"></button></header>
+  <div class="sheetbody" id="settingsBody"></div>
+</dialog>
+
+<dialog class="fix" id="dFix" aria-labelledby="hFix">
+  <header><h2 id="hFix" data-t="fixTitle"></h2><button type="button" class="btn" id="bFixDone" data-t="done"></button></header>
+  <div class="fixtop">
+    <p class="fixhint" id="fixHint" role="status"></p>
+    <button type="button" class="btn wide nextstep" id="bNearEnd" hidden><svg aria-hidden="true"><use href="#i-play"/></svg><span data-t="nearEnd"></span></button>
+    <div class="box warn doubt" id="fixMoved" hidden><span data-t="pinMoved"></span><button type="button" class="btn" id="bMovedUndo" data-t="undo"></button></div>
+    <button type="button" class="btn wide" id="bMine" data-t="bringBack" hidden></button>
+    <button type="button" class="btn wide" id="bNewGrid" data-t="useNewDetection" hidden></button>
+    <div class="box warn doubt" id="fixDoubt" hidden><span id="fixDoubtText"></span><button type="button" class="btn" id="bDoubt"></button></div>
+  </div>
+  <div class="fixwavebox">
+    <canvas id="fixWave" tabindex="0" data-al="fixWave"></canvas>
+    <span class="onemark" aria-hidden="true">1</span>
+  </div>
+  <div class="row zoomrow">
+    <button type="button" class="btn icon" id="bZoomOut" data-al="zoomOut"><svg aria-hidden="true"><use href="#i-minus"/></svg></button>
+    <button type="button" class="btn grow" id="bMagnet" aria-pressed="true"></button>
+    <button type="button" class="btn icon" id="bZoomIn" data-al="zoomIn"><svg aria-hidden="true"><use href="#i-plus"/></svg></button>
+  </div>
+  <div class="map fixmap" id="fixMap" role="group" data-al="songPosition"></div>
+  <div class="pads small" id="fixPads" role="img"></div>
+  <button type="button" class="onebtn" id="bOne" data-t="thisIsOne"></button>
+  <div class="row three fixrow">
+    <button type="button" class="btn" id="bEarlier"><svg aria-hidden="true"><use href="#i-left"/></svg><span data-t="earlier"></span></button>
+    <button type="button" class="btn" id="bListen"><svg aria-hidden="true"><use id="listenIcon" href="#i-play"/></svg><span id="listenText"></span></button>
+    <button type="button" class="btn" id="bLater"><svg aria-hidden="true"><use href="#i-right"/></svg><span data-t="later"></span></button>
+  </div>
+  <div class="row three fixrow last">
+    <button type="button" class="btn" id="bFixUndo"><svg aria-hidden="true"><use href="#i-undo"/></svg><span data-t="undo"></span></button>
+    <button type="button" class="btn" id="bBack" data-t="backToDetected"></button>
+    <button type="button" class="btn" id="bMore" aria-expanded="false" aria-controls="fixMore"><svg aria-hidden="true"><use href="#i-down"/></svg><span data-t="more"></span></button>
+  </div>
+  <div id="fixMore" hidden>
+    <div class="pins" id="pinList" hidden></div>
+    <div class="field" id="fixMeter" role="group" data-al="timeSig"><span data-t="timeSig"></span><div class="seg five" id="fixMeterSeg"></div></div>
+    <p class="note" data-t="halfHint"></p>
+    <div class="row two">
+      <button type="button" class="btn" id="bHalf" aria-pressed="false" data-t="halfTime"></button>
+      <button type="button" class="btn" id="bDouble" aria-pressed="false" data-t="doubleTime"></button>
+    </div>
+    <button type="button" class="btn wide" id="bTapOpen" data-t="tapAlong"></button>
+  </div>
+  <div class="tapbox" id="tapBox" hidden>
+    <p data-t="tapHint"></p>
+    <button type="button" class="tappad" id="bTapPad"></button>
+    <p class="tapcount" id="tapCount" role="status"></p>
+    <div class="row two">
+      <button type="button" class="btn primary" id="bTapUse" data-t="tapUse"></button>
+      <button type="button" class="btn" id="bTapCancel" data-t="cancel"></button>
+    </div>
+  </div>
+</dialog>
+
+<dialog class="sheet" id="dMe" aria-labelledby="hMe">
+  <header><h2 id="hMe" data-t="me"></h2><button type="button" class="btn" data-close data-t="close"></button></header>
+  <div class="sheetbody" id="meBody"></div>
+</dialog>
+
+<dialog class="sheet" id="dSay" aria-labelledby="hSay">
+  <header><h2 id="hSay" data-t="sayTitle"></h2><button type="button" class="btn" data-close data-t="close"></button></header>
+  <div class="sheetbody">
+    <form class="row" id="sayForm">
+      <input type="text" class="text" id="sayInput" aria-labelledby="hSay" autocomplete="off" enterkeyhint="go" maxlength="200">
+      <button type="submit" class="btn primary" data-t="go"></button>
+    </form>
+    <button type="button" class="btn wide micbtn" id="bMic" hidden></button>
+    <p class="note" id="micTip" data-t="micTip"></p>
+    <p class="note saynote" id="sayNote" role="status"></p>
+    <h3 data-t="examples"></h3>
+    <div class="chips" id="sayExamples"></div>
+  </div>
+</dialog>
+
+<dialog class="sheet" id="dCard" aria-labelledby="hCard">
+  <header><h2 id="hCard" data-t="aboutSong"></h2><button type="button" class="btn" data-close data-t="close"></button></header>
+  <div class="sheetbody" id="cardBody"></div>
+  <input type="file" id="altFile" accept="audio/*,.mp3,.wav,.flac,.ogg,.oga,.m4a,.aac,.aif,.aiff,.opus,.webm" hidden>
+</dialog>
+
+<dialog class="sheet" id="dClimb" aria-labelledby="hClimb">
+  <header><h2 id="hClimb" data-t="climb"></h2><button type="button" class="btn" data-close data-t="close"></button></header>
+  <div class="sheetbody">
+    <p class="note" data-t="climbHint"></p>
+    <div class="field"><span data-t="climbPart"></span><div class="seg scroll" id="climbParts" role="group" data-al="climbPart"></div></div>
+    <div class="field"><span><span data-t="climbStart"></span><output id="climbStartOut"></output></span><input type="range" id="climbStart" min="50" max="100" step="5" data-al="climbStart"></div>
+    <div class="field"><span data-t="climbTarget"></span><div class="seg" id="climbTarget" role="group" data-al="climbTarget"></div></div>
+    <div class="field"><span data-t="climbPasses"></span><div class="seg" id="climbPasses" role="group" data-al="climbPasses"></div></div>
+  </div>
+  <footer><button type="button" class="btn primary wide big" id="bClimbGo"><svg aria-hidden="true"><use href="#i-play"/></svg><span data-t="climbGo"></span></button></footer>
+</dialog>
+
+<dialog class="sheet small" id="dRate" aria-labelledby="rateQ">
+  <div class="sheetbody">
+    <div><h2 id="rateQ"></h2><p class="note" id="rateName"></p></div>
+    <button type="button" class="btn big primary" id="bRateClean" data-t="rateClean"></button>
+    <button type="button" class="btn big" id="bRateNearly" data-t="rateNearly"></button>
+    <button type="button" class="btn big" id="bRateNo" data-t="rateNo"></button>
+  </div>
+</dialog>
+
+<dialog class="sheet small" id="dAsk" aria-labelledby="askText">
+  <div class="sheetbody">
+    <p id="askText"></p>
+    <div class="row two">
+      <button type="button" class="btn" id="askYes"></button>
+      <button type="button" class="btn" id="askNo" data-t="cancel"></button>
+    </div>
+  </div>
+</dialog>
+
+<script src="hello.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

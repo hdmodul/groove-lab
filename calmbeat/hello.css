@@ -1,0 +1,68 @@
+/* The gift editions' first screen. Colours and buttons are the app's own (tokens.css, base.css). */
+#hello { position: fixed; inset: 0; z-index: 50; overflow: auto; display: grid; background: var(--bg); padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+#hello:focus { outline: none; }
+.hi-card { width: min(100%, 440px); margin: auto; display: grid; gap: 20px; }
+.hi-brand { display: grid; justify-items: center; text-align: center; }
+.hi-icon { width: 104px; height: 104px; margin-bottom: 10px; }
+/* A logo may be dark on a see-through background, so it always lies on white. */
+.hi-plate { display: grid; place-items: center; box-sizing: border-box; background: #fff; border-radius: var(--r-big); padding: 16px 20px; box-shadow: var(--shadow); }
+.hi-plate img { display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain; }
+.hi-brand .hi-plate { width: min(100%, 300px); height: 150px; margin-bottom: 14px; }
+.hi-name { font: 700 34px/1.05 var(--f-num); }
+.hi-lead { color: var(--muted); font-weight: 600; }
+.hi-from { margin-top: 8px; font-weight: 600; }
+.hi-text { display: grid; gap: 12px; }
+.hi-points { display: grid; gap: 12px; padding: 16px; border-radius: var(--r-big); background: var(--surface); box-shadow: var(--shadow); }
+.hi-points b { display: block; font: 700 19px/1.2 var(--f-num); }
+.hi-points span { color: var(--muted); font-size: 15px; }
+.hi-go { min-height: 60px; font: 700 22px var(--f-num); }
+.hi-install { display: grid; gap: 6px; text-align: center; }
+.hi-install:empty { display: none; }
+#settingsBody .hi-install { text-align: left; }
+.hi-short { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: var(--bg); transition: opacity 0.22s; }
+.hi-short .hi-plate { width: min(76vw, 340px); height: min(46vh, 200px); }
+.hi-short.hi-out { opacity: 0; pointer-events: none; }
+/* A round logo: white inside its own circle, nothing around it. */
+.hi-plate.hi-round { padding: 0; background: none; border: 0; border-radius: 50%; box-shadow: none; }
+.hi-small { width: 200px; height: 96px; padding: 10px 14px; border: 1px solid var(--hair); box-shadow: none; }
+.hi-top { display: none; flex: none; height: 48px; width: 120px; padding: 5px 10px; border-radius: var(--r); box-shadow: none; }
+@media (min-width: 900px) { .hi-top { display: grid; } }
+@media (min-width: 640px) and (max-height: 560px) {
+  .hi-card { width: min(100%, 860px); grid-template-columns: minmax(180px, 2fr) 3fr; align-items: center; gap: 24px; }
+  .hi-points { gap: 6px; padding: 12px 14px; }
+  .hi-points b { font-size: 17px; } .hi-points span { font-size: 14px; display: block; line-height: 1.25; }
+  .hi-text { gap: 8px; } .hi-go { min-height: 52px; } .hi-brand .hi-plate { height: 120px; }
+}
+/* After the sizes above, so that they win. */
+.hi-brand .hi-round { width: 172px; height: 172px; }
+.hi-short .hi-round { width: min(74vw, 64vh, 320px); height: min(74vw, 64vh, 320px); }
+.hi-round.hi-small { width: 120px; height: 120px; }
+.hi-round.hi-top { width: 48px; }
+@media (max-height: 700px) and (max-width: 639px) { .hi-brand .hi-plate { width: 200px; height: 110px; margin-bottom: 8px; } .hi-brand .hi-round { width: 116px; height: 116px; } .hi-card { gap: 12px; } }
+/* Without the voice button the sideways screen has eight tools: two full rows. */
+.app.stage .tools { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.hi-lock { display: grid; gap: 10px; text-align: center; }
+.hi-lock .text { min-height: 60px; font-size: 20px; text-align: center; }
+.hi-bad { min-height: 22px; color: var(--danger); font-weight: 600; }
+.hi-enter { min-height: 60px; font: 700 22px var(--f-num); }
+.hi-tip { position: fixed; z-index: 40; max-width: 260px; padding: 10px 14px; border-radius: var(--r); background: var(--ink); color: var(--bg); font-weight: 600; box-shadow: var(--shadow); pointer-events: none; }
+.hi-tip::before { content: ""; position: absolute; top: -7px; left: 28px; border: 8px solid transparent; border-top: 0; border-bottom-color: var(--ink); }
+/* A very low screen: the tools need the height more than the wave does. */
+@media (max-height: 344px) { .app.stage .wavebox { display: none; } }
+@media (min-width: 480px) and (max-height: 420px) { .hi-card:has(.hi-lock) { width: min(100%, 860px); grid-template-columns: 2fr 3fr; align-items: center; gap: 24px; } }
+/* The look of the drum school's copy: black, white and grey like its logo, red only for what matters now:
+   play, the 1, the playhead, the loop. Only the colour names of ../groove-lab-v2/app/src/styles/tokens.css are set here. */
+:root {
+  --bg: #f3f3f0; --surface: #ffffff; --sunk: #e6e6e2; --ink: #1d1f1c; --muted: #555753; --edge: #777974; --hair: #d2d3ce;
+  --orange: #cc1f1a; --on-orange: #ffffff; --blue: #30322f; --on-blue: #ffffff; --green: #1d1f1c; --amber: #6a6c67;
+  --chorus: #cc1f1a; --intro: #8f918c; --danger: #a81712; --pause-bg: #1d1f1c; --pause-ink: #ffffff; --wave-low: #3a3c39; --wave-high: #b0b2ad;
+  --tint: 24%; --sec-intro: #a0a29d; --sec-verse: #7c7e79; --sec-pre: #989a95; --sec-chorus: #1d1f1c; --sec-bridge: #5c5e5a; --loop: #cc1f1a;
+  --shadow: 0 1px 2px rgba(29, 31, 28, 0.08), 0 8px 24px -16px rgba(29, 31, 28, 0.35);
+}
+:root[data-theme="stage"] {
+  --bg: #111210; --surface: #20211f; --sunk: #181917; --ink: #f4f4f1; --muted: #b9bbb6; --edge: #80827d; --hair: #3b3c39;
+  --orange: #d92d26; --on-orange: #ffffff; --blue: #e2e3df; --on-blue: #111210; --green: #f4f4f1; --amber: #b9bbb6;
+  --chorus: #ff6b63; --intro: #8f918c; --danger: #ff8a80; --pause-bg: #f4f4f1; --pause-ink: #111210; --wave-low: #d6d7d3; --wave-high: #6d6f6a;
+  --sec-intro: #6d6f6a; --sec-verse: #a2a49f; --sec-pre: #868883; --sec-chorus: #f4f4f1; --sec-bridge: #c4c6c1; --loop: #ff5a52;
+}
+dialog::backdrop { background: rgba(17, 18, 16, 0.55); }
