@@ -1,5 +1,5 @@
 (() => {
-const E = {"slug": "app", "lang": "hu", "logo": null, "logoName": "", "round": false};
+const E = {"slug": "app", "lang": "hu", "logo": null, "logoName": "", "round": false, "students": false};
 const SEEN = 'gl2_hello', KEY = `gl2_gift_${E.slug}`, HAVE = `gl2_have_${E.slug}`;
 const TX = {
   hu: {
@@ -17,6 +17,7 @@ const TX = {
     inside: 'Ezt az oldalt egy másik app nyitotta meg, innen nem telepíthető. A menüjében (⋮) válaszd a „Megnyitás böngészőben” pontot.',
     about: 'Erről az appról', again: 'Bemutató újra',
     keep: 'A dalok és a javítások csak ezen az eszközön vannak meg. Ha törlöd a böngésző adatait vagy telefont cserélsz, a dalokat újra hozzá kell adni.',
+    guide: 'Útmutató', guideLong: 'Használati útmutató', shut: 'Bezárás',
     pass: 'Jelszó', enter: 'Belépés', wrong: 'Nem ez a jelszó', once: 'Ezen az eszközön csak egyszer kell beírni.',
   },
   en: {
@@ -34,6 +35,7 @@ const TX = {
     inside: 'Another app opened this page, and it cannot be installed from here. In its menu (⋮) choose "Open in browser".',
     about: 'About this app', again: 'Show the introduction again',
     keep: 'Songs and corrections are only on this device. If you clear the browser data or change phones, the songs have to be added again.',
+    guide: 'Guide', guideLong: 'User guide (in Hungarian)', shut: 'Close',
     pass: 'Password', enter: 'Enter', wrong: 'That is not the password', once: 'You only need it once on this device.',
   },
 };
@@ -75,6 +77,16 @@ let logoUrl = null;
 /** The logo on its white plate; a round logo is a badge of its own. */
 const plate = (cls = '') => { const p = el('div', `hi-plate ${E.round ? 'hi-round' : ''} ${cls}`), i = el('img'); i.src = logoUrl; i.alt = E.logoName || ''; p.append(i); return p; };
 
+/** The guide opens over the app, so the song and the place in it stay. By itself it is utmutato.html. */
+function guide() {
+  const t = tx(), box = el('dialog', 'sheet hi-guide'), head = el('header'), page = el('iframe');
+  head.append(el('h2', '', t.guide), button('btn', t.shut, () => box.close()));
+  page.src = 'utmutato.html'; page.title = t.guide;
+  page.onload = () => page.contentWindow.addEventListener('keydown', (e) => { if (e.key === 'Escape') box.close(); });
+  box.append(head, page); box.onclose = () => box.remove(); box.setAttribute('aria-label', t.guide);
+  document.body.append(box); box.showModal();
+}
+
 let back = null;
 /** An overlay with the brand on it; the app behind cannot be reached meanwhile. */
 function cover() {
@@ -95,7 +107,7 @@ function hello(first) {
   const { box, text, t } = cover();
   const list = el('ul', 'hi-points');
   for (const [a, b] of t.points) { const li = el('li'); li.append(el('b', '', a), el('span', '', b)); list.append(li); }
-  text.append(list, button('btn primary wide hi-go', t.start, () => { close(); if (first) tip(); }), installBox('1'));
+  text.append(list, button('btn primary wide hi-go', t.start, () => { close(); if (first) tip(); }), installBox('1'), button('hi-link', t.guideLong, guide));
   back = first ? null : $id('bSettings');
   box.focus({ preventScroll: true });
 }
@@ -155,6 +167,8 @@ function gate() {
 window.GROOVE_EDITION = {
   lang: E.lang,
   commands: false,
+  students: !!E.students,
+  help: () => [button('btn wide', tx().guideLong, guide)],
   settings(leave) {
     const t = tx(), out = [el('h3', '', t.about)];
     if (logoUrl) out.push(plate('hi-small'));
@@ -165,6 +179,7 @@ window.GROOVE_EDITION = {
 function begin() {
   // On a wide screen the logo also has a place at the top.
   if (logoUrl) $id('bSections').before(plate('hi-top'));
+  if (!$id('bGuide')) { const b = button('iconbtn hi-help', '?', guide); b.id = 'bGuide'; b.setAttribute('aria-label', tx().guideLong); $id('bSettings').before(b); }
   if (get(SEEN) !== '1') return hello(true);
   uncover();
   if (logoUrl) splash();

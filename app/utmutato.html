@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Groove Lab: használati útmutató</title>
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="hello.css">
+<style>
+  /* app.css is made for a screen that never scrolls; this page does. */
+  html, body { height: auto; min-height: 100%; }
+  body { font-size: 17px; line-height: 1.45; overflow-wrap: break-word; }
+  .u-page { max-width: 680px; margin: 0 auto; padding: 8px 16px 48px; }
+  .u-page a { color: var(--ink); text-underline-offset: 3px; }
+  .u-back, .u-up { display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; }
+  .u-up { font-size: 15px; }
+  .u-framed .u-back { display: none; }
+  .u-top { display: flex; align-items: center; gap: 12px; margin: 4px 0 8px; }
+  .u-top img { width: 48px; height: 48px; flex: none; }
+  .u-page h1 { font: 700 26px/1.15 var(--f-num); margin: 0; }
+  .u-page h2 { font-size: 26px; margin: 0 0 8px; }
+  .u-page h3 { font-size: 21px; margin: 24px 0 8px; }
+  .u-page h4 { font: 700 18px/1.3 var(--f-num); margin: 16px 0 4px; }
+  .u-page section, .u-page h2, .u-page h3 { scroll-margin-top: 8px; }
+  .u-page p { margin: 0 0 8px; }
+  .u-page ul, .u-page ol { margin: 0 0 8px; padding-left: 22px; }
+  .u-page ul { list-style: disc; }
+  .u-page li { margin: 0 0 4px; }
+  .u-nav { display: flex; gap: 8px; margin: 0 0 16px; }
+  .u-nav a { flex: 1 1 0; text-decoration: none; }
+  .u-page .u-steps { list-style: none; padding: 0; counter-reset: step; }
+  .u-steps > li { counter-increment: step; position: relative; margin: 0 0 8px; padding: 10px 12px 10px 50px; border: 1px solid var(--hair); border-radius: var(--r); background: var(--surface); line-height: 1.35; }
+  .u-steps > li::before { content: counter(step); position: absolute; left: 10px; top: 10px; width: 30px; height: 30px; border-radius: 50%; background: var(--orange); color: var(--on-orange); font: 700 18px/30px var(--f-num); text-align: center; }
+  .u-steps b:first-child { display: block; font: 700 19px/1.25 var(--f-num); }
+  .u-page figure { margin: 12px auto; max-width: 320px; }
+  .u-page figure img { display: block; width: 100%; height: auto; border: 1px solid var(--hair); border-radius: var(--r); }
+  #gyors figure { max-width: 290px; margin-bottom: 0; }
+  .u-page figcaption { margin-top: 4px; font-size: 14px; color: var(--muted); text-align: center; }
+  .u-part { margin-top: 32px; padding-top: 24px; border-top: 3px solid var(--hair); }
+  .u-page .u-toc { list-style: none; padding: 0; margin: 0 0 8px; border: 1px solid var(--hair); border-radius: var(--r); background: var(--surface); }
+  .u-toc li { margin: 0; border-top: 1px solid var(--hair); }
+  .u-toc li:first-child { border-top: 0; }
+  .u-page .u-toc a { display: flex; align-items: center; min-height: 46px; padding: 4px 14px; font-weight: 600; text-decoration: none; }
+  .u-ico { width: 20px; height: 20px; vertical-align: -4px; }
+  kbd { display: inline-block; min-width: 26px; padding: 0 6px; border: 1px solid var(--edge); border-radius: 6px; background: var(--surface); font: 600 15px/1.5 var(--f-text); text-align: center; }
+</style>
+</head>
+<body>
+<main class="u-page">
+  <a class="u-back" href="./">&larr; Vissza az appba</a>
+  <header class="u-top">
+    <img src="icon-192.png" alt="">
+    <h1>Groove Lab: így használd</h1>
+  </header>
+  <nav class="u-nav" aria-label="Az útmutató két része">
+    <a class="btn" href="#gyors">Gyors kezdés</a>
+    <a class="btn" href="#teljes">Teljes útmutató</a>
+  </nav>
+
+  <section id="gyors">
+    <h2>Gyors kezdés</h2>
+    <ol class="u-steps">
+      <li><b>Telepítsd</b> Nyisd meg a linket Chrome-ban.
+        Koppints a <b>Telepítés</b> gombra. Ha nincs ilyen: menü (⋮), „Hozzáadás a kezdőképernyőhöz”.</li>
+      <li><b>Adj hozzá egy dalt</b> Koppints felül a dal címére, aztán <b>Dal hozzáadása az eszközről</b>. Zenefájl kell, linket nem lehet megadni.</li>
+      <li><b>Játszd le</b> Nyomd meg az <b>Indítás</b> gombot. A ritmust és a dal részeit az app keresi meg.</li>
+      <li><b>Lassítsd le</b> Koppints a <b>75%</b>-ra. A hangmagasság nem változik.</li>
+      <li><b>Ismételd a nehéz részt</b> Koppints rá a részek sávjában. Még egy koppintás, és kikapcsol.</li>
+    </ol>
+    <figure>
+      <img src="utmutato-fo.webp" alt="A gyakorló képernyő alsó fele: a dal részei, az egyik ismétlésre kijelölve, alatta a tempó, az Ismétlés gomb és az Indítás.">
+      <figcaption>Ezek a gombok kellenek a legtöbbször.</figcaption>
+    </figure>
+  </section>
+
+  <section id="teljes" class="u-part">
+    <h2>Teljes útmutató</h2>
+    <ul class="u-toc" id="tartalom">
+      <li><a href="#telepites">Telepítés</a></li>
+      <li><a href="#dal">Dal hozzáadása</a></li>
+      <li><a href="#kepernyo">A gyakorló képernyő</a></li>
+      <li><a href="#tempo">Tempó</a></li>
+      <li><a href="#ismetles">Ismétlés és részek</a></li>
+      <li><a href="#metronom">Metronóm és beszámolás</a></li>
+      <li><a href="#igazitas">Ritmus igazítása</a></li>
+      <li><a href="#gyorsulo">Gyorsuló gyakorlás</a></li>
+      <li><a href="#haladas">Haladás és napi cél</a></li>
+      <li><a href="#dobnelkul">Dob nélküli változat</a></li>
+      <li><a href="#beallitasok">Beállítások</a></li>
+      <li><a href="#fektetve">Fektetett telefon</a></li>
+      <li><a href="#gep">Számítógépen</a></li>
+      <li><a href="#mentes">Mentés és telefoncsere</a></li>
+      <li><a href="#frissites">Frissítések</a></li>
+      <li><a href="#gondok">Gyakori gondok</a></li>
+    </ul>
+
+    <section id="telepites">
+      <h3>Telepítés</h3>
+      <p>Telepítve ikont kapsz a kezdőképernyőn, és az app teljes képernyőn nyílik meg.</p>
+      <ol>
+        <li>Nyisd meg a linket <b>Chrome-ban</b>. Ha Messengerből vagy más appból nyílt meg, a menüjében (⋮) válaszd a „Megnyitás böngészőben” pontot.</li>
+        <li>Az első képernyőn koppints a <b>Telepítés</b> gombra.</li>
+        <li>Ha nincs ott a gomb: a böngésző menüjében (⋮) válaszd a „Hozzáadás a kezdőképernyőhöz” vagy a „Telepítés” pontot.</li>
+        <li>Ezután a kezdőképernyőről nyisd meg.</li>
+      </ol>
+      <p>Az első indításkor legyen pár percig internet. Utána nélküle is megy.</p>
+      <p>iPhone-on Safariban: Megosztás gomb, majd „Főképernyőhöz adás”. iPhone-on még nincs kipróbálva.</p>
+      <figure>
+        <img src="utmutato-telepites.webp" alt="Az első képernyő alja: Kezdjük gomb, alatta Saját dal és Telepítés.">
+      </figure>
+      <a class="u-up" href="#tartalom">&uarr; Tartalom</a>
+    </section>
+
+    <section id="dal">
+      <h3>Dal hozzáadása</h3>
+      <ol>
+        <li>Koppints felül a dal címére. Megnyílik a <b>Dalok</b> lista.</li>
+        <li>Nyomd meg a <b>Dal hozzáadása az eszközről</b> gombot.</li>
+        <li>Válaszd ki a fájlt. Többet is kijelölhetsz egyszerre.</li>
+      </ol>
+      <h4>Milyen fájl jó?</h4>
+      <p>MP3, M4A, WAV, OGG vagy FLAC. Olyan dal kell, ami fájlként megvan a telefonodon: például megvetted, te vetted fel, vagy elküldte valaki.</p>
+      <p>Linket (például Spotify vagy YouTube) nem lehet megadni, <b>zenefájl kell</b>.</p>
+      <h4>Hol keresd a telefonon?</h4>
+      <p>A letöltött és az üzenetből elmentett zenék általában a <b>Letöltések</b> (Download) mappában vannak. Ha valaki üzenetben küldte a dalt, előbb mentsd le.</p>
+      <h4>Mi történik utána?</h4>
+      <p>Az app megkeresi a ritmust és a részeket. Pár másodperc után már játszhatsz, közben ezt látod: „Már játszhatsz. Pontosítom a ritmust…”. Telefonon ez egy-két percig is eltarthat. Addig hagyd nyitva az appot.</p>
+      <p>A címet a fájlból vagy a nevéből veszi (például „Előadó - Cím.mp3”). Átírni így tudod: <b>Dalok</b>, <b>Erről a dalról</b>, írd be a „Dalcím és előadó” mezőbe, majd <b>Mentés</b>.</p>
+      <p>Törölni a dal melletti kukával lehet. Csak az appból törli, az eredeti fájlod megmarad. A <b>Demó ritmus</b> egy próbadal, az mindig ott van.</p>
+      <figure>
+        <img src="utmutato-dalok.webp" alt="A Dalok lista: fent a Dal hozzáadása az eszközről gomb, alatta a dalok.">
+      </figure>
+      <a class="u-up" href="#tartalom">&uarr; Tartalom</a>
+    </section>
+
+    <section id="kepernyo">
+      <h3>A gyakorló képernyő</h3>
+      <figure>
+        <img src="utmutato-kepernyo.webp" alt="A teljes gyakorló képernyő álló telefonon.">
+      </figure>
+      <p>Fentről lefelé:</p>
+      <ul>
+        <li><b>Bal felső ikon:</b> Haladás, vagyis ki gyakorol és mennyit. A gyűrű a napi célt mutatja.</li>
+        <li><b>A dal címe:</b> ide koppintva jön a dallista.</li>
+        <li><svg class="u-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h11v3H3zm13 0h5v3h-5zM3 10.5h6v3H3zm8 0h10v3H11zM3 16h13v3H3zm15 0h3v3h-3z"/></svg> <b>Ismétlés és részek</b></li>
+        <li><svg class="u-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.6 7.6 0 0 0-1.7-1L15 3h-4l-.4 2.9a7.6 7.6 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1L11 21h4l.4-2.9c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg> <b>Beállítások</b>. Szélesebb telefonon mellette egy <b>?</b> gomb is van, az ezt az útmutatót nyitja.</li>
+        <li><b>A nagy kártya:</b> melyik részben jársz, mi jön utána, és hányadik ütemnél, ütésnél tartasz.</li>
+        <li><b>1 2 3 4:</b> az éppen szóló ütés világít.</li>
+        <li><b>Hullámforma:</b> húzd oldalra, hogy lépkedj a dalban. Koppintásra oda ugrik.</li>
+        <li><b>Részek sávja:</b> Intró, Verze, Refrén és a többi.</li>
+        <li><b>Tempó</b>, alatta <b>Ismétlés</b>, <b>Beszámolás</b>, <b>Metronóm</b>, <b>Ritmus igazítása</b>.</li>
+        <li><b>Elejére</b> és <b>Indítás</b> (lejátszás közben <b>Szünet</b>).</li>
+      </ul>
+      <p>Új rész előtt az utolsó ütemben ezt látod: „Most a beütés!”, és számol visszafelé.</p>
+      <p>Ha újra megnyitod a dalt, ott folytatja, ahol abbahagytad. Az <b>Elejéről</b> gombbal az elejére ugrik.</p>
+      <a class="u-up" href="#tartalom">&uarr; Tartalom</a>
+    </section>
+
+    <section id="tempo">
+      <h3>Tempó</h3>
+      <ul>
+        <li><b>60%, 75%, 90%, 100%:</b> egy koppintás.</li>
+        <li><b>&minus;</b> és <b>+</b>: 2 százalékonként lassít vagy gyorsít.</li>
+        <li>A nagy <b>BPM</b> számra koppintva jön a <b>Sebesség</b> ablak, csúszkával 50% és 125% között.</li>
+      </ul>
+      <p>A dal lassabban is ugyanolyan magasan szól.</p>
+      <figure>
+        <img src="utmutato-tempo.webp" alt="A Sebesség ablak: nagy százalékszám, csúszka, gyors gombok és a Gyorsuló gyakorlás.">
+      </figure>
+      <a class="u-up" href="#tartalom">&uarr; Tartalom</a>
+    </section>
+
+    <section id="ismetles">
+      <h3>Ismétlés és részek</h3>
+      <h4>Gyorsan, a részek sávján</h4>
+      <ul>
+        <li>Koppints egy részre: az megy körbe.</li>
+        <li>Koppints a szomszédjára: az is bekerül.</li>
+        <li>A kijelölés szélső részére koppintva az kikerül. Ha csak egy van, az ismétlés kikapcsol.</li>
+      </ul>
+      <p>Az <b>Ismétlés</b> gomb azt a részt ismétli, ahol éppen jársz. Az <b>Elejére</b> a dal elejére visz, és kikapcsolja az ismétlést. Ha nem akartad, nyomd meg a <b>Visszavonás</b> gombot.</p>
+      <h4>Finomabban</h4>
+      <p>Nyisd meg az <b>Ismétlés és részek</b> ablakot (jobbra fent).</p>
+      <ul>
+        <li><b>Ismétlés innen:</b> 1, 2 vagy 4 ütem.</li>
+        <li><b>Ráfutás az ismétlés előtt:</b> 1 vagy 2 ütem, hogy legyen időd ráállni.</li>
+        <li><b>A kör után:</b> Újra vagy Megáll.</li>
+        <li><b>Néma ütem:</b> a metronóm néha egy ütemre elhallgat, és te tartod a tempót.</li>
+      </ul>
+      <h4>A részek rendbetétele</h4>
+      <ul>
+        <li>A kérdőjeles név csak tipp. A névre koppintva választhatsz másikat.</li>
+        <li><b>Kettévágás:</b> előbb menj a dalban arra az ütemre, ahol az új rész kezdődik, aztán nyomd meg a lista alján a <b>Kettévágás itt</b> gombot.</li>
+        <li><b>Kezdet:</b> a rész elejét ütemenként vagy ütésenként tolhatod.</li>
+        <li><b>Összevonás az előző résszel:</b> a kettőből egy lesz.</li>
+        <li>Ha elrontottad: <b>Visszavonás</b>.</li>
+      </ul>
+      <figure>
+        <img src="utmutato-reszek.webp" alt="A részek listája. Az egyik rész nyitva: nyilak a kezdet tologatásához és az Összevonás gomb.">
+      </figure>
+      <a class="u-up" href="#tartalom">&uarr; Tartalom</a>
+    </section>
+
+    <section id="metronom">
+      <h3>Metronóm és beszámolás</h3>
+      <p>A <b>Metronóm</b> gomb ki- és bekapcsolja a kattogást.</p>
+      <p>Ha a <b>Beszámolás</b> gomb be van kapcsolva, a zene előtt beszámol neked. Ha ismétlés is megy, a gomb sorban ezt váltja: <b>Beszámolás egyszer</b> (csak az első kör előtt), <b>Beszámolás mindig</b> (minden kör előtt), ki. Ismétlésnél mindig az ismételt rész elejére számol be.</p>
+      <p>A <b>Beállításokban</b> még ezeket találod:</p>
+      <ul>
+        <li><b>Kattanás ütésenként:</b> 1, 2, 3 vagy 4.</li>
+        <li><b>Hangsúlyos egy</b> és <b>A metronóm hangereje</b>.</li>
+        <li><b>A metronóm időzítése:</b> ha fülhallgatón vagy hangszórón korábban vagy később hallod, itt tolhatod el.</li>
+        <li><b>Beszámolás hossza:</b> 1 vagy 2 ütem.</li>
+        <li><b>Jelzőhang a beütés előtt:</b> új rész előtt más hangon kattog.</li>
+      </ul>
+      <a class="u-up" href="#tartalom">&uarr; Tartalom</a>
+    </section>
+
+    <section id="igazitas">
+      <h3>Ritmus igazítása</h3>
+      <p>Az app magától találja meg a ritmust, de tévedhet. Ha a kattogás elcsúszik, vagy nem ott van az „egy”, ezt csináld:</p>
+      <ol>
+        <li>Nyomd meg a <b>Ritmus igazítása</b> gombot.</li>
+        <li>Húzd a zenét, hogy egy ütem első ütése az <b>1</b>-es vonal alá kerüljön. Vagy koppints arra az ütésre.</li>
+        <li>Nyomd meg az <b>Itt az EGY</b> gombot. Két ütem körbe-körbe szól, hallgasd meg.</li>
+        <li>Siet vagy késik egy kicsit? <b>Korábbra</b> vagy <b>Későbbre</b>.</li>
+        <li>Nyomd meg a <b>Belehallgatás a végébe</b> gombot. Ha valahol még csúszik, menj oda, és nyomd meg ott is az <b>Itt az EGY</b> gombot.</li>
+        <li><b>Kész.</b></li>
+      </ol>
+      <p>A <b>Visszavonás</b> egy lépést von vissza. Az <b>Eredeti ritmus</b> visszaadja, amit az app talált.</p>
+      <h4>Ha ez nem elég: Továbbiak</h4>
+      <ul>
+        <li><b>Feleannyi kattanás</b> vagy <b>Kétszer annyi kattanás</b>: ha kétszer olyan gyorsan vagy lassan számol, mint te.</li>
+        <li><b>Ütemmutató:</b> 3/4, 4/4 vagy 6/8.</li>
+        <li><b>Kopogd le:</b> nyomd meg a <b>Kezdés</b> gombot, koppints minden ütésre a nagy gombon, aztán <b>Ezt használom</b>.</li>
+      </ul>
+      <figure>
+        <img src="utmutato-igazitas.webp" alt="A Ritmus igazítása képernyő: nagyított hullámforma az 1-es vonallal, alatta az Itt az EGY gomb.">
+      </figure>
+      <a class="u-up" href="#tartalom">&uarr; Tartalom</a>
+    </section>
+
+    <section id="gyorsulo">
+      <h3>Gyorsuló gyakorlás</h3>
+      <p>Lassan indul, és lépésenként gyorsul. Az <b>Ismétlés és részek</b> ablak tetején találod, vagy a <b>Sebesség</b> ablak alján.</p>
+      <ol>
+        <li>Válaszd ki, <b>melyik rész</b>.</li>
+        <li>Állítsd be: <b>Kezdő sebesség</b>, <b>Célsebesség</b>, <b>Körök lépésenként</b>.</li>
+        <li><b>Indulás.</b> Néhány körönként 5%-kal gyorsul.</li>
+      </ol>
+      <p>Ha már sok, nyomd meg a <b>Túl gyors</b> gombot, és visszalép. A négyzet alakú gombbal állítod le. Ha addigra legalább egy fokozat megvolt, megkérdezi, hogy ment: <b>Tisztán ment</b>, <b>Majdnem</b> vagy <b>Még nem</b>. Az app nem hall téged, ezt te döntöd el.</p>
+      <a class="u-up" href="#tartalom">&uarr; Tartalom</a>
+    </section>
+
+
+    <section id="haladas">
+      <h3>Haladás és napi cél</h3>
+      <p>Koppints a bal felső ikonra. A gyakorlási idő magától gyűlik, amíg szól a zene.</p>
+      <ul>
+        <li><b>Napi cél:</b> 5, 10, 15, 20 vagy 30 perc.</li>
+        <li>Ha egymás utáni napokon megvan a cél, sorozat lesz belőle.</li>
+        <li>Lejjebb látod az elmúlt 30 napot.</li>
+      </ul>
+      <p>Ha többen gyakoroltok ugyanazon a telefonon, a <b>+</b> jeles gombbal vehettek fel neveket. Mindenkinek külön naplója lesz.</p>
+      <figure>
+        <img src="utmutato-haladas.webp" alt="A Haladás ablak: ki gyakorol, a mai percek gyűrűje és a napi cél gombjai.">
+      </figure>
+      <a class="u-up" href="#tartalom">&uarr; Tartalom</a>
+    </section>
+
+    <section id="dobnelkul">
+      <h3>Dob nélküli változat</h3>
+      <p>Ha megvan a dal dob nélkül is, akkor csak a te dobod szól benne.</p>
+      <ol>
+        <li>Készíts dob nélküli változatot például a Moises vagy a LALAL.AI oldalon, és mentsd le. Ezek nem az app részei, saját feltételeik vannak.</li>
+        <li>Nyisd meg a dalt, aztán <b>Dalok</b>, <b>Erről a dalról</b>.</li>
+        <li><b>Dob nélküli fájl hozzáadása</b>. Az app hozzáigazítja a dalhoz.</li>
+      </ol>
+      <p>Ezután a tempó mellett megjelenik egy dobos gomb. Azzal váltasz a dobos és a dob nélküli hang között.</p>
+      <p>Ugyanebben az ablakban linkeket találsz dobkottákhoz és leckékhez (ezekhez internet kell).</p>
+      <a class="u-up" href="#tartalom">&uarr; Tartalom</a>
+    </section>
+
+    <section id="beallitasok">
+      <h3>Beállítások</h3>
+      <p>A fogaskerék alatt, a metronómon kívül:</p>
+      <ul>
+        <li><b>Használati útmutató:</b> ez az oldal.</li>
+        <li><b>Nyelv:</b> magyar vagy angol.</li>
+        <li><b>Megjelenés:</b> Világos vagy Színpad (sötét).</li>
+        <li><b>Színpadnézet (fektetve):</b> Auto, Be vagy Ki.</li>
+        <li><b>Ütemek a hullámformán:</b> mennyi látsszon egyszerre.</li>
+        <li><b>Egyszerű hanglejátszás:</b> akkor kapcsold be, ha akadozik a hang.</li>
+        <li><b>Ritmus újrakeresése:</b> a saját javításaid megmaradnak.</li>
+        <li><b>Telepítés</b> (ha a böngésző felajánlja) és <b>Bemutató újra</b>.</li>
+      </ul>
+      <a class="u-up" href="#tartalom">&uarr; Tartalom</a>
+    </section>
+
+    <section id="fektetve">
+      <h3>Fektetett telefon</h3>
+      <p>Fordítsd el a telefont, ha a dobtól messzebbről nézed. Lejátszás közben nagy számokat és nagy gombokat látsz. Szünetben előjönnek a tempógombok, a <b>Dalok</b>, <b>Részek</b>, <b>Beszámolás</b>, <b>Metronóm</b>, <b>Ritmus igazítása</b>, <b>Haladás</b>, <b>Gyorsítás</b> és <b>Beállítások</b>.</p>
+      <p>Ha nem fordul el, kapcsold be a telefonon az automatikus forgatást, vagy állítsd a Beállításokban a <b>Színpadnézetet</b> <b>Be</b> állásra.</p>
+      <a class="u-up" href="#tartalom">&uarr; Tartalom</a>
+    </section>
+
+    <section id="gep">
+      <h3>Számítógépen</h3>
+      <p>Ugyanaz a link megy a böngészőben is. A dalokat rá is húzhatod az ablakra. A gép és a telefon külön tárolja a dalokat.</p>
+      <ul>
+        <li><kbd>Szóköz</kbd>: indítás vagy szünet</li>
+        <li><kbd>&larr;</kbd> <kbd>&rarr;</kbd>: egy ütem vissza vagy előre</li>
+        <li><kbd>L</kbd>: ismétlés, <kbd>C</kbd>: metronóm</li>
+        <li><kbd>[</kbd> <kbd>]</kbd>: lassabban, gyorsabban</li>
+        <li><kbd>N</kbd>: vissza alapra (100%, ismétlés nélkül)</li>
+        <li><kbd>F</kbd>: ritmus igazítása, <kbd>M</kbd>: itt az EGY, <kbd>T</kbd>: lekopogás</li>
+        <li><kbd>D</kbd>: dob be vagy ki (ha van dob nélküli változat)</li>
+        <li><kbd>Page Down</kbd>: indítás vagy szünet, <kbd>Page Up</kbd>: vissza a kör elejére. Ha a lapozópedálod ezeket küldi, lábbal is megy.</li>
+      </ul>
+      <a class="u-up" href="#tartalom">&uarr; Tartalom</a>
+    </section>
+
+    <section id="mentes">
+      <h3>Mentés és telefoncsere</h3>
+      <p>Minden a telefonodon marad. Ez azt is jelenti, hogy ha törlöd a böngésző adatait, vagy új telefonod lesz, ezek elvesznek:</p>
+      <ul>
+        <li>a dalok (újra hozzá kell adni őket),</li>
+        <li>a ritmus javításai és a részek nevei,</li>
+        <li>a dalonkénti tempó és ismétlés, a beállítások,</li>
+        <li>a gyakorlási napló, ha nem viszed át kóddal.</li>
+      </ul>
+      <p>A zenefájlokat érdemes egy helyen megőrizni.</p>
+      <h4>Haladás átvitele kóddal</h4>
+      <p>A kód a gyakorlási naplót, a napi célt és a legjobb tempókat viszi át. A dalokat nem.</p>
+      <ol>
+        <li>A régi telefonon: <b>Haladás</b> (bal felső ikon), alul <b>Haladás átvitele kóddal</b>, <b>Kód készítése</b>, <b>Másolás</b>.</li>
+        <li>Küldd el magadnak a kódot, például e-mailben.</li>
+        <li>Az új telefonon ugyanott illeszd be a kódot, és <b>Kód betöltése</b>.</li>
+      </ol>
+      <a class="u-up" href="#tartalom">&uarr; Tartalom</a>
+    </section>
+
+    <section id="frissites">
+      <h3>Frissítések</h3>
+      <p>Nincs dolgod velük. Ha van internet, az app magától letölti az újat, és legkésőbb a második-harmadik indításnál már azt látod. A dalaid megmaradnak. Nem kell törölni és újratelepíteni.</p>
+      <a class="u-up" href="#tartalom">&uarr; Tartalom</a>
+    </section>
+
+    <section id="gondok">
+      <h3>Gyakori gondok</h3>
+      <h4>Nincs hang</h4>
+      <ul>
+        <li>Lejátszás közben tekerd fel a hangerőt a telefon oldalán.</li>
+        <li>Nézd meg, nincs-e csatlakoztatva fülhallgató vagy Bluetooth hangszóró.</li>
+        <li>Koppints még egyszer az <b>Indítás</b> gombra, vagy zárd be az appot, és nyisd meg újra.</li>
+        <li>Ha akadozik: <b>Beállítások</b>, <b>Egyszerű hanglejátszás</b>, <b>Be</b>.</li>
+      </ul>
+      <h4>Rossz helyen kattog</h4>
+      <p>Nézd meg a <a href="#igazitas">Ritmus igazítása</a> részt. Ha csak a fülhallgatón késik a kattogás, a Beállításokban <b>A metronóm időzítése</b> segít.</p>
+      <h4>Lassan keresi a ritmust</h4>
+      <p>Az első keresés telefonon eltarthat egy-két percig. Hagyd nyitva az appot, és ne zárd le a képernyőt. Közben már játszhatsz.</p>
+      <h4>Nincs Telepítés gomb</h4>
+      <p>Próbáld a böngésző menüjéből (⋮): „Hozzáadás a kezdőképernyőhöz” vagy „Telepítés”. Nyisd meg Chrome-ban. Az is lehet, hogy már telepítetted: keresd az ikont.</p>
+      <h4>Messengerből nyílt meg</h4>
+      <p>Onnan nem lehet telepíteni. A menüjében (⋮) válaszd a „Megnyitás böngészőben” pontot.</p>
+      <h4>Nem nyílik meg egy fájl</h4>
+      <p>Próbáld MP3 vagy M4A formátumban. Zenés szolgáltatásból letöltött, védett fájl nem fog menni.</p>
+      <h4>Eltűntek a dalaim</h4>
+      <p>Valószínűleg törlődtek a böngésző adatai, vagy másik telefonról, böngészőből nyitottad meg. A dalokat újra hozzá kell adni.</p>
+      <a class="u-up" href="#tartalom">&uarr; Tartalom</a>
+    </section>
+  </section>
+
+  <p><a class="u-back" href="./">&larr; Vissza az appba</a></p>
+</main>
+<script>
+  // Opened over the app (the Help button), there is nothing to go back to.
+  if (window.self !== window.top) {
+    document.documentElement.classList.add('u-framed');
+    // The app's look, light or dark.
+    try { document.documentElement.dataset.theme = parent.document.documentElement.dataset.theme || 'light'; } catch { /* light */ }
+  }
+</script>
+</body>
+</html>

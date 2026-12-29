@@ -150,10 +150,14 @@ addEventListener('load',()=>s.register('sw.js',{updateViaCache:'none'}).catch(()
   <header><h2 id="hSongs" data-t="songsTitle"></h2><button type="button" class="btn" data-close data-t="close"></button></header>
   <div class="sheetbody">
     <div class="pane" id="songsPane">
+      <div class="whose" id="whose" hidden></div>
       <input type="file" id="file" accept="audio/*,.mp3,.wav,.flac,.ogg,.oga,.m4a,.aac,.aif,.aiff,.opus,.webm" multiple hidden>
       <button type="button" class="btn primary wide" id="bAdd"><svg aria-hidden="true"><use href="#i-plus"/></svg><span data-t="addSong"></span></button>
       <button type="button" class="btn wide" id="bDrive" hidden><svg aria-hidden="true"><use href="#i-getcloud"/></svg><span data-t="fromDrive"></span></button>
+      <div class="seg" id="whoseTabs" hidden></div>
+      <div class="box ok" id="takenOff" role="status" hidden></div>
       <ul class="songlist" id="songList"></ul>
+      <p class="note" id="noSongs" hidden></p>
       <button type="button" class="btn wide" id="bAbout" hidden><svg aria-hidden="true"><use href="#i-note"/></svg><span data-t="aboutSong"></span></button>
       <p class="note" id="addHint"></p>
     </div>

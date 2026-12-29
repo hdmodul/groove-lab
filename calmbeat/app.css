@@ -431,6 +431,8 @@ input[type="range"]::-moz-range-thumb { width: 26px; height: 38px; border-radius
 @media (max-height: 339px) {
   .app.stage .wavebox { display: none; }
 }
+/* Held sideways, the button for the drums needs room: the song's name goes, it is under Songs too. */
+@media (orientation: landscape) and (max-height: 420px) { .app.stage .controls:has(#bDrums:not([hidden])) .stagetitle { display: none; } }
 
 dialog { color: var(--ink); border: 0; padding: 0; }
 dialog::backdrop { background: rgba(6, 14, 28, 0.55); }
@@ -664,6 +666,15 @@ dialog::backdrop { background: rgba(6, 14, 28, 0.55); }
 .who[aria-pressed="true"] { border-color: var(--blue); border-width: 3px; }
 .who[aria-pressed="true"] i { background: var(--blue); color: var(--on-blue); }
 .who.add { border-style: dashed; }
+.whose { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+#studentName { min-width: 0; }
+.whosebtn { justify-content: flex-start; min-height: 60px; text-align: left; }
+.whosebtn span { flex: 1 1 0; min-width: 0; display: grid; }
+.whosebtn b { font-family: var(--f-num); font-size: 20px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.whosebtn small { color: var(--muted); font-size: 14px; }
+.whosebtn[aria-expanded="true"] > svg:last-child { transform: rotate(180deg); }
+#takenOff { justify-content: space-between; }
+#takenOff span { flex: 1 1 0; min-width: 0; }
 
 /* Five short choices stay on one row. */
 .seg.five { flex-wrap: nowrap; }

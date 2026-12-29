@@ -805,8 +805,8 @@
       const prev = beats[beats.length - 1];
       beats.push(Math.max(0, prev === void 0 ? t2 : Math.max(t2, prev + 0.02)));
       const sure = pinAt.has(n) ? 1 : trusted ? 0.75 : 0.5;
-      const held3 = between.has(n) || pinAt.has(n) || !!shift && pins.some((x) => Math.abs(x.beat - n) <= 4);
-      conf.push(pins.length && held3 ? Math.max(grid.conf(n), sure) : grid.conf(n));
+      const held4 = between.has(n) || pinAt.has(n) || !!shift && pins.some((x) => Math.abs(x.beat - n) <= 4);
+      conf.push(pins.length && held4 ? Math.max(grid.conf(n), sure) : grid.conf(n));
     }
     const end = first + beats.length;
     const bars = buildBars(a, fixes, pins, first, end);
@@ -1177,9 +1177,9 @@
     const by = pin.t - timeOfBeat(map, pin.beat);
     if (Math.abs(by) <= MAGNET) return false;
     const hits = clearHits(a);
-    const held3 = (shift) => map.beats.filter((b) => onHit(hits, b + shift, 0.03)).length;
-    const now = held3(0);
-    return now > map.beats.length / 2 && held3(by) < 0.7 * now;
+    const held4 = (shift) => map.beats.filter((b) => onHit(hits, b + shift, 0.03)).length;
+    const now = held4(0);
+    return now > map.beats.length / 2 && held4(by) < 0.7 * now;
   }
   function movedElsewhere(before, after, t2) {
     if (!before.found || !after.found) return false;
@@ -1452,8 +1452,8 @@
       this.stack = [];
     }
     /** Renumber the steps made on a grid that has been refined. */
-    renumber(from, to, change) {
-      this.stack = this.stack.map((s) => s.on === from || !s.on ? { fixes: change(s.fixes), on: to } : s);
+    renumber(from, to, change2) {
+      this.stack = this.stack.map((s) => s.on === from || !s.on ? { fixes: change2(s.fixes), on: to } : s);
     }
   };
 
@@ -1879,10 +1879,10 @@
         this.passes.delete(key);
       } else p = new Pass(this, from, to, rate, loops);
       this.passes.set(key, p);
-      let held3 = [...this.passes.values()].reduce((n, x) => n + x.held, 0);
+      let held4 = [...this.passes.values()].reduce((n, x) => n + x.held, 0);
       for (const [k, old] of this.passes) {
-        if (old === p || this.passes.size <= 4 && held3 <= KEEP) break;
-        held3 -= old.held;
+        if (old === p || this.passes.size <= 4 && held4 <= KEEP) break;
+        held4 -= old.held;
         this.passes.delete(k);
       }
       return p;
@@ -2193,6 +2193,13 @@
       for (let attempt = 0; attempt < 8; attempt++) {
         const L = this.loop;
         const here = this.state().t;
+        const left = L && atWrap ? (L.b - here) / this.rate : 0;
+        if (left > 8) {
+          await new Promise((resolve) => setTimeout(resolve, (left - 6) * 1e3));
+          if (stale()) return;
+          attempt--;
+          continue;
+        }
         let target = this.map && this.map.bars.length ? nextBarTime(this.map, here + 0.35 * this.rate) : here + 0.5 * this.rate;
         if (L && here < L.b && (atWrap || target >= L.b - 0.05)) target = L.a;
         if (target >= this.duration - 0.2) {
@@ -3021,7 +3028,7 @@
   var lockName = (tab) => `gl2-search-${tab}`;
   function searchGuard(storage, locks, tab) {
     let release = null;
-    const read2 = (engine) => {
+    const read3 = (engine) => {
       try {
         const v = JSON.parse(storage.getItem(KEY2) || "null");
         if (v?.engine === engine) return { engine, died: Number(v.died) || 0, live: Array.isArray(v.live) ? v.live : [] };
@@ -3037,9 +3044,9 @@
       }
     };
     const sweep = async (engine) => {
-      const held3 = await locks.held();
-      const note = read2(engine);
-      const alive = note.live.filter((id) => id === tab ? !!release : held3?.has(lockName(id)));
+      const held4 = await locks.held();
+      const note = read3(engine);
+      const alive = note.live.filter((id) => id === tab ? !!release : held4?.has(lockName(id)));
       note.died += note.live.length - alive.length;
       note.live = alive;
       return note;
@@ -3112,6 +3119,85 @@
     webLocks,
     Math.random().toString(36).slice(2)
   );
+
+  // src/store/sets.ts
+  var KEY3 = "gl2_sets";
+  var held = null;
+  function read() {
+    if (held) return held;
+    try {
+      const v = JSON.parse(localStorage.getItem(KEY3) || "{}");
+      return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+    } catch {
+      return {};
+    }
+  }
+  function change(fn) {
+    const all = read();
+    fn(all);
+    try {
+      localStorage.setItem(KEY3, JSON.stringify(all));
+      held = null;
+    } catch {
+      held = all;
+    }
+  }
+  var freshPlace = () => ({ lastPos: 0, speed: 100, loop: null });
+  var sets = {
+    /** The last change could not be saved. */
+    get unsaved() {
+      return !!held;
+    },
+    /**
+     * Once, on the first start that knows lists: whoever is chosen had every song on the
+     * device until now, so they keep them, each where it was left.
+     */
+    begin(who, songs) {
+      try {
+        if (localStorage.getItem(KEY3) !== null) return;
+      } catch {
+        return;
+      }
+      change((all) => {
+        if (who) all[who] = Object.fromEntries(songs.map((s) => [s.id, { lastPos: s.lastPos, speed: s.speed, loop: s.loop, at: s.added }]));
+      });
+    },
+    /** Song ids of one player, the one used last first. */
+    songs(who) {
+      const mine = read()[who] ?? {};
+      return Object.keys(mine).sort((a, b) => (mine[b].at || 0) - (mine[a].at || 0));
+    },
+    has: (who, song) => !!read()[who]?.[song],
+    /** Chosen or added: on the list, and at the top of it. Returns whether it is new there. */
+    add(who, song) {
+      let fresh = false;
+      change((all) => {
+        const mine = all[who] ??= {};
+        fresh = !mine[song];
+        mine[song] = { ...mine[song] ?? freshPlace(), at: Date.now() };
+      });
+      return fresh;
+    },
+    place: (who, song) => read()[who]?.[song] ?? null,
+    /** Only for a song that is on the list: one taken off does not come back by itself. */
+    keep(who, song, place) {
+      if (this.has(who, song)) change((all) => Object.assign(all[who][song], place));
+    },
+    /** Takes a song off one list. The result puts it back as it was. */
+    take(who, song) {
+      const was = read()[who]?.[song];
+      change((all) => void delete all[who]?.[song]);
+      return () => was && change((all) => void ((all[who] ??= {})[song] = was));
+    },
+    /** The song is gone from the device. */
+    forget(song) {
+      if (Object.values(read()).some((mine) => mine[song])) change((all) => Object.values(all).forEach((mine) => delete mine[song]));
+    },
+    /** The player is gone. */
+    drop(who) {
+      if (read()[who]) change((all) => void delete all[who]);
+    }
+  };
 
   // src/store/tags.ts
   function readTags(buffer) {
@@ -3202,6 +3288,8 @@
     drums = true;
     /** Play options that hold for a while, over the settings (Speed Climb). */
     override = null;
+    /** The player whose own list and places count, or null: then the song's own record keeps the place. */
+    who = null;
     /** Fix beat is open: the player's loop is set aside, and kept up to date. */
     fixing = false;
     /** The engine cached results are looked up by. Tests swap it. */
@@ -3218,6 +3306,8 @@
     listeners = [];
     noticeFns = [];
     saveTimer = 0;
+    /** What went wrong while adding songs, said once the new one is on the screen. */
+    said = null;
     /** The sound just checked while adding a file, so it is not decoded twice. */
     checked = null;
     on(fn) {
@@ -3229,8 +3319,8 @@
     emit(c) {
       for (const fn of this.listeners) fn(c);
     }
-    notice(text3) {
-      for (const fn of this.noticeFns) fn({ text: text3 });
+    notice(text3, ...args) {
+      for (const fn of this.noticeFns) fn({ text: text3, args });
     }
     context() {
       if (!this.audio) {
@@ -3310,7 +3400,7 @@
       if (token !== this.token) return;
       if (!record) return this.open(DEMO_ID);
       lastSong.set(id);
-      this.speed = record.speed || 100;
+      this.speed = this.placeOf(record).speed || 100;
       this.status = { kind: "loading", title: record.title, demo };
       this.emit("song");
       this.emit("status");
@@ -3415,6 +3505,7 @@
       } else this.status = search2 ? { kind: "analysing", stage: "listen", fraction: 0 } : { kind: "ready" };
       this.emit("song");
       this.emit("status");
+      this.said?.();
       if (search2) {
         const first = !this.song.map.found;
         const found = await this.search(buffer, token, record, resume, deadly);
@@ -3710,16 +3801,24 @@
       if (!s || !p) return;
       p.setRate(this.speed / 100);
       if (!s.map.found) return;
-      const L = record.loop;
+      const changed = !!this.saveTimer;
+      const left = this.placeOf(record);
+      const L = left.loop;
       if (L?.by === "beat") {
-        if (L.at && L.an !== s.analysis.version) this.setLoop({ from: nearestBeat(s.map, L.at[0]), to: beatEdge(s.map, L.at[1]) });
-        else if (L.to <= endBeat(s.map)) this.setLoop({ from: L.from, to: L.to });
+        const now = L.to <= endBeat(s.map) ? loopTimes(s.map, { from: L.from, to: L.to }) : null;
+        const moved = !!L.at && (!now || Math.abs(now.a - L.at[0]) > 0.05 || Math.abs(now.b - L.at[1]) > 0.05);
+        if (L.at && (L.an !== s.analysis.version || moved)) {
+          const next = { from: nearestBeat(s.map, L.at[0]), to: beatEdge(s.map, L.at[1]) };
+          const got = loopTimes(s.map, next);
+          if (L.an === s.analysis.version && (Math.abs(got.a - L.at[0]) > 0.03 || Math.abs(got.b - L.at[1]) > 0.03)) next.was = { a: L.at[0], b: L.at[1] };
+          this.setLoop(next);
+        } else if (L.to <= endBeat(s.map)) this.setLoop({ from: L.from, to: L.to });
       }
-      if (resume && !p.playing && record.lastPos > 3 && record.lastPos < record.duration - 3) {
-        p.seek(record.lastPos);
+      if (resume && !p.playing && left.lastPos > 3 && left.lastPos < record.duration - 3) {
+        p.seek(left.lastPos);
         this.notice("continuing");
       }
-      if (resume) this.placed = JSON.stringify(this.place(s, p));
+      if (resume && !changed) this.placed = JSON.stringify(this.place(s, p));
     }
     /* ---------- Settings ---------- */
     applyPlayerSettings() {
@@ -3755,9 +3854,9 @@
         this.emit("loop");
       }
     }
-    setPrefs(change) {
+    setPrefs(change2) {
       const basic = this.prefs.basicSound;
-      Object.assign(this.prefs, change);
+      Object.assign(this.prefs, change2);
       savePrefs(this.prefs);
       this.applyPlayerSettings();
       this.emit("prefs");
@@ -3940,8 +4039,8 @@
       await this.search(buffer, token, s.record, false);
     }
     /** Test hook: swap in a hand-made analysis. */
-    overrideAnalysis(change) {
-      if (this.song) this.useAnalysis({ ...this.song.analysis, ...change });
+    overrideAnalysis(change2) {
+      if (this.song) this.useAnalysis({ ...this.song.analysis, ...change2 });
     }
     beatTime(n) {
       return this.song ? timeOfBeat(this.song.map, n) : 0;
@@ -3954,9 +4053,15 @@
      */
     async addFiles(files, { from, known: known2 } = {}) {
       let first = null;
+      const who = this.who;
+      let n = 0;
+      const wrong = [];
+      let left = 0;
       for (const file of files) {
+        if (files.length > 1) this.notice("adding", ++n, files.length);
         if (!isAudio(file)) {
-          this.notice("notAudio");
+          wrong.push("notAudio");
+          left++;
           continue;
         }
         try {
@@ -3967,7 +4072,8 @@
           const named = fromFileName(file.name);
           const old = await this.store.song(id);
           if (!old && !await this.playable(id, file, !first)) {
-            this.notice("badAudio");
+            wrong.push("badAudio");
+            left++;
             continue;
           }
           const same = known2?.id === id ? known2 : void 0;
@@ -3987,19 +4093,35 @@
           if (from) record.drive = from;
           const kept = await this.store.putAudio(id, file.slice(0, file.size, file.type || "audio/mpeg"));
           await this.store.putSong(record);
-          if (!kept) this.notice("notSaved");
+          if (!kept) wrong.push("notSaved");
           first ??= id;
+          if (who) {
+            sets.add(who, id);
+            if (sets.unsaved) wrong.push("notSaved");
+          }
         } catch (err) {
           console.warn(err);
-          this.notice("addFailed");
+          wrong.push("addFailed");
+          left++;
         }
       }
       await this.refreshList();
       this.emit("list");
+      const tell = () => {
+        this.said = null;
+        const worst = wrong.find((w) => w === "notSaved") ?? wrong[0];
+        if (worst === "notSaved" || worst && files.length === 1) this.notice(worst);
+        else if (left) this.notice("leftOut", left, files.length);
+        wrong.length = left = 0;
+      };
       if (first) {
         void navigator.storage?.persist?.().catch(() => false);
-        await this.open(first, true);
+        if (who === this.who) {
+          this.said = tell;
+          await this.open(first, true);
+        } else if (!wrong.length) this.notice("addedElsewhere");
       }
+      tell();
       return first;
     }
     /** Can this device play the file, decoded or at least through an <audio> element? */
@@ -4096,6 +4218,7 @@
         }
       }
       this.setDrumsNow(on);
+      this.emit("prefs");
     }
     setDrumsNow(on) {
       const buffer = on ? this.buffer : this.alt;
@@ -4124,6 +4247,7 @@
         this.close();
       }
       await this.store.remove(id, [this.engine, this.engine + ROUGH, LEGACY_VERSION]);
+      sets.forget(id);
       await this.refreshList();
       if (current) await this.open(DEMO_ID);
       else this.emit("song");
@@ -4144,7 +4268,24 @@
       const now = JSON.stringify(place);
       if (now === this.placed) return;
       this.placed = now;
-      void this.store.keepPlace(s.record, place);
+      if (this.who) sets.keep(this.who, s.record.id, place);
+      else void this.store.keepPlace(s.record, place);
+    }
+    placeOf(record) {
+      return this.who ? sets.place(this.who, record.id) ?? freshPlace() : record;
+    }
+    /** Someone else practises: their song used last, where they left it. */
+    async switchTo(who) {
+      if (who === this.who) return;
+      this.player?.pause();
+      this.persistNow();
+      this.who = who;
+      this.placed = "";
+      const current = this.song?.record.id ?? DEMO_ID;
+      const next = who ? sets.songs(who).find((id) => this.songs.some((s) => s.id === id)) : current;
+      ++this.token;
+      this.close();
+      await this.open(next ?? DEMO_ID, true);
     }
     /** The place, speed and loop as last read or written by this window. */
     placed = "";
@@ -4194,14 +4335,29 @@
   }
   var safeUrl = (u) => typeof u === "string" && /^https:\/\/[^\s"'<>]+$/i.test(u) ? u : "";
 
+  // src/ui/gift.ts
+  var page = globalThis;
+  var welcome = () => page.XMAS ?? null;
+  var hasCommands = () => page.GROOVE_EDITION?.commands ?? true;
+  var hasStudents = () => !!page.GROOVE_EDITION?.students;
+  var edition = () => page.GROOVE_EDITION ?? null;
+  var afterWelcome = () => new Promise((resolve) => page.XMAS_Q ? page.XMAS_Q.push(resolve) : resolve());
+  var covered = () => !!document.querySelector("#xmg, #xm, #hello");
+  function tellBusy(busy) {
+    window.GROOVE_BUSY = busy;
+  }
+  function onLock(run2) {
+    addEventListener("xmas-lock", run2);
+  }
+
   // src/profiles/store.ts
   var ME = "me";
   var PROFILES = "gl2_profiles";
   var PROGRESS = "gl2_progress";
-  var held = /* @__PURE__ */ new Map();
-  var read = (key) => {
+  var held2 = /* @__PURE__ */ new Map();
+  var read2 = (key) => {
     try {
-      return JSON.parse(held.get(key) ?? localStorage.getItem(key) ?? "null");
+      return JSON.parse(held2.get(key) ?? localStorage.getItem(key) ?? "null");
     } catch {
       return null;
     }
@@ -4210,9 +4366,9 @@
     try {
       if (value === null) localStorage.removeItem(key);
       else localStorage.setItem(key, JSON.stringify(value));
-      held.delete(key);
+      held2.delete(key);
     } catch {
-      held.set(key, JSON.stringify(value));
+      held2.set(key, JSON.stringify(value));
     }
   };
   var Profiles = class {
@@ -4266,7 +4422,7 @@
       for (const fn of this.listeners) fn(e);
     }
     async start() {
-      const db = await capability("db", read("gl2_world") === "d" ? 12e3 : 0);
+      const db = await capability("db", read2("gl2_world") === "d" ? 12e3 : 0);
       this.begin(db);
       if (db) {
         this.mayJoin = false;
@@ -4281,13 +4437,14 @@
         this.changed();
       });
       addEventListener("offline", () => this.emit());
+      addEventListener("storage", (e) => this.heard(e.key));
     }
     begin(db) {
       this.db = db;
       this.world = db ? "d" : "l";
       if (db) write("gl2_world", "d");
-      this.own = this.cleanList(read(`gl2_list_${this.world}`)).map((p) => ({ ...p, local: true }));
-      const who = read(`gl2_who_${this.world}`);
+      this.readOwn();
+      const who = read2(`gl2_who_${this.world}`);
       this.open(typeof who === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(who) ? who : ME);
       const early = this.visit.get("");
       if (early) {
@@ -4317,12 +4474,12 @@
       this.changed();
     }
     /** Note something for this visit's record, while it may still have to move. */
-    note(change) {
+    note(change2) {
       if (!this.mayJoin) return;
       const key = this.world === "wait" ? "" : this.id;
       let v = this.visit.get(key);
       if (!v) this.visit.set(key, v = emptyProgress());
-      change(v);
+      change2(v);
     }
     /**
      * The database answered after all: go over to the shared world. Not in the
@@ -4367,7 +4524,7 @@
       const v = this.visit.get(m.from);
       this.visit.clear();
       const key = `gl2_p_l_${m.from}`;
-      const old = cleanProgress(read(key));
+      const old = cleanProgress(read2(key));
       for (const [day, d] of Object.entries(v.log)) {
         const was = old.log[day];
         if (!was) continue;
@@ -4409,7 +4566,11 @@
       return `gl2_p_${this.world}_${id}`;
     }
     load(id) {
-      return cleanProgress(read(this.key(id)));
+      return cleanProgress(read2(this.key(id)));
+    }
+    /** Practice saved by another window counts too: taken in before anything is added. */
+    pull() {
+      this.progress = mergeProgress(this.load(this.id), this.progress);
     }
     save() {
       this.progress = prune(this.progress);
@@ -4418,7 +4579,7 @@
     open(id) {
       this.stopSync();
       this.id = id;
-      const name = read(`gl2_name_${this.world}`);
+      const name = read2(`gl2_name_${this.world}`);
       this.named = name?.id === id && normName(name.name) ? { id, name: normName(name.name), created: 0 } : null;
       this.progress = this.load(id);
       write(`gl2_who_${this.world}`, id);
@@ -4440,6 +4601,7 @@
         d.r = Math.max(d.r, Math.round(pct));
       });
       if (this.world === "wait") return;
+      this.pull();
       const key = dayKey();
       const day = { ...this.progress.log[key] ?? { s: 0, l: 0, r: 0, m: 0 } };
       day.s += seconds;
@@ -4452,8 +4614,9 @@
       this.changed();
       if (met) this.emit({ type: "goal", streak: streak(this.progress.log), goal: this.progress.set.goal });
     }
-    setSettings(change) {
-      this.progress.set = { ...this.progress.set, ...change, upd: Date.now() };
+    setSettings(change2) {
+      if (this.world !== "wait") this.pull();
+      this.progress.set = { ...this.progress.set, ...change2, upd: Date.now() };
       this.note((v) => v.set = this.progress.set);
       const day = this.progress.log[dayKey()];
       if (day) day.m = day.s >= this.progress.set.goal * 60 ? 1 : 0;
@@ -4462,6 +4625,7 @@
       this.emit();
     }
     addBest(song, best) {
+      if (this.world !== "wait") this.pull();
       this.progress.climb = addBest(this.progress.climb, song, best);
       this.note((v) => v.climb = addBest(v.climb, song, best));
       this.save();
@@ -4500,6 +4664,7 @@
     async add(raw) {
       const name = normName(raw);
       if (!name) return "nameEmpty";
+      this.readOwn();
       if (this.taken(name)) return "nameTaken";
       const profile = { id: newId(), name, created: Date.now() };
       let local = this.world !== "d" || this.readOnly || !this.maySend();
@@ -4516,12 +4681,34 @@
       if (local) {
         this.own.push({ ...profile, local: true });
         this.saveOwn();
+        const key = `gl2_list_${this.world}`;
+        if (hasStudents() && held2.has(key)) {
+          held2.delete(key);
+          this.readOwn();
+          return "saveFailed";
+        }
       }
       const first = this.world === "l" && this.id === ME && this.list.length === 1;
       this.select(profile.id);
-      if (first) this.takeUnnamed();
+      if (first && !hasStudents()) this.takeUnnamed();
       this.emit();
       return "";
+    }
+    /** The names on this device as they are now: another window may have changed them. */
+    readOwn() {
+      this.own = this.cleanList(read2(`gl2_list_${this.world}`)).map((p) => ({ ...p, local: true }));
+    }
+    /** Another window saved something. */
+    heard(key) {
+      if (this.world === "wait") return;
+      if (key === `gl2_list_${this.world}`) {
+        this.readOwn();
+        if (this.world === "l" && this.id !== ME && !this.own.some((p) => p.id === this.id)) this.open(ME);
+        this.emit();
+      } else if (key === this.key()) {
+        this.pull();
+        this.emit();
+      }
     }
     saveOwn() {
       write(`gl2_list_${this.world}`, this.own.map(({ id, name, created }) => ({ id, name, created })));
@@ -4529,6 +4716,7 @@
     async rename(id, raw) {
       const name = normName(raw);
       if (!name) return "nameEmpty";
+      this.readOwn();
       if (this.taken(name, id)) return "nameTaken";
       const own = this.own.find((p) => p.id === id);
       const shared = this.shared.find((p) => p.id === id);
@@ -4552,6 +4740,7 @@
     async remove(id) {
       if (this.world === "d" && !this.own.some((p) => p.id === id) && !this.maySend()) return "sharingOff";
       const current = id === this.id;
+      if (this.world !== "wait") this.readOwn();
       if (current) this.stopSync();
       if (!this.own.some((p) => p.id === id) && this.world === "d") {
         try {
@@ -4566,6 +4755,7 @@
       this.own = this.own.filter((p) => p.id !== id);
       this.saveOwn();
       write(this.key(id), null);
+      sets.drop(id);
       if (current) this.open(ME);
       this.emit();
       return "";
@@ -4724,8 +4914,8 @@
       this.store = store;
       this.maySend = maySend;
       this.changed = changed;
-      session.on((change) => {
-        if (change === "list" || change === "status" || change === "renamed") void this.publish();
+      session.on((change2) => {
+        if (change2 === "list" || change2 === "status" || change2 === "renamed") void this.publish();
       });
     }
     rows = /* @__PURE__ */ new Map();
@@ -4844,9 +5034,9 @@
       this.store = store;
       this.hooks = hooks;
       this.maySend = maySend;
-      session.on((change) => {
-        if (change === "song" || change === "status") this.watch();
-        if (change === "edit") this.edited();
+      session.on((change2) => {
+        if (change2 === "song" || change2 === "status") this.watch();
+        if (change2 === "edit") this.edited();
       });
     }
     db = null;
@@ -4997,8 +5187,8 @@
         const unchanged = (m) => !(stale = m.version?.rev !== meta.version?.rev);
         if (changed) {
           const next = merged.mine;
-          const change = (m) => unchanged(m) ? { ...m, version: next, dirty: !!merged.push, kept: lost ? [lost, ...m.kept ?? []].slice(0, KEPT) : m.kept ?? [], an: next.an, ref: next.ref } : m;
-          await this.store.changeMeta(id, change);
+          const change2 = (m) => unchanged(m) ? { ...m, version: next, dirty: !!merged.push, kept: lost ? [lost, ...m.kept ?? []].slice(0, KEPT) : m.kept ?? [], an: next.an, ref: next.ref } : m;
+          await this.store.changeMeta(id, change2);
           if (stale) continue;
           await this.apply(id, next, !!song);
           if (lost) this.hooks.lost(id);
@@ -5161,12 +5351,16 @@
     loopOff: "Loop off.",
     songsTitle: "Songs",
     addSong: "Add from this device",
+    adding: "Adding songs: {0} of {1}",
+    addedElsewhere: "The new songs went on the list of whoever was chosen when you started adding them.",
+    leftOut: "{0} of {1} files were left out: this device cannot play them, or they are not music.",
     addHint: "Songs and your fixes are saved on this device only.",
     demoTitle: "Demo groove",
     demoArtist: "Groove Lab test song",
     unknownArtist: "Unknown artist",
     removeSong: "Remove {0}",
     removeAsk: "Remove “{0}” from this device? Your beat fixes are kept.",
+    removeAllAsk: `Delete "{0}" from this device? It leaves every student's list. Your beat fixes are kept.`,
     remove: "Remove",
     nowPlaying: "Playing now",
     dropHere: "Drop songs here",
@@ -5280,6 +5474,18 @@
     who: "Who is practising?",
     meName: "Me",
     addName: "Add a name",
+    addStudent: "New student",
+    studentName: "Student's name",
+    whoseSongs: "Whose songs?",
+    everyone: "Me (all songs)",
+    songsOf: "Songs of {0}",
+    allSongs: "All songs",
+    noSongsYet: "No songs here yet. Add one, or choose from All songs: tap one there and it joins this list.",
+    joined: '"{0}" is now on the list of {1} too.',
+    takeOff: "Take {0} off the list",
+    takenOff: '"{0}" is off the list. The song stays on the phone.',
+    addHintStudent: "A new song goes on the list of {0}. Songs are saved on this device only.",
+    deleteStudentAsk: "Delete the song list and practice log of {0}? The songs stay on the phone. This cannot be undone.",
     nameLabel: "Name",
     save: "Save",
     nameEmpty: "Type a name first.",
@@ -5573,12 +5779,16 @@
     loopOff: "Az ismétlés kikapcsolva.",
     songsTitle: "Dalok",
     addSong: "Dal hozzáadása az eszközről",
+    adding: "Dalok hozzáadása: {0} / {1}",
+    addedElsewhere: "Az új dalok annak a listájára kerültek, akinél elkezdted a hozzáadást.",
+    leftOut: "{1} fájlból {0} nem került be: ez az eszköz nem tudja lejátszani, vagy nem zene.",
     addHint: "A dalok és a javításaid csak ezen az eszközön vannak elmentve.",
     demoTitle: "Demó ritmus",
     demoArtist: "Groove Lab próbadal",
     unknownArtist: "Ismeretlen előadó",
     removeSong: "{0} törlése",
     removeAsk: "Törlöd erről az eszközről ezt a dalt: „{0}”? A ritmusjavításaid megmaradnak.",
+    removeAllAsk: "Törlöd erről az eszközről ezt a dalt: „{0}”? Minden diák listájáról lekerül. A ritmusjavításaid megmaradnak.",
     remove: "Törlés",
     nowPlaying: "Ez szól most",
     dropHere: "Húzd ide a dalokat",
@@ -5692,6 +5902,18 @@
     who: "Ki gyakorol?",
     meName: "Én",
     addName: "Új név",
+    addStudent: "Új diák",
+    studentName: "A diák neve",
+    whoseSongs: "Kinek a dalai?",
+    everyone: "Én (minden dal)",
+    songsOf: "{0} dalai",
+    allSongs: "Minden dal",
+    noSongsYet: "Itt még nincs dal. Adj hozzá egyet, vagy koppints egyre a Minden dal alatt, és az is ide kerül.",
+    joined: "„{0}” mostantól {1} listáján is megvan.",
+    takeOff: "{0} levétele a listáról",
+    takenOff: "„{0}” lekerült a listáról. A dal a telefonon marad.",
+    addHintStudent: "Az új dal {0} listájára kerül. A dalok csak ezen az eszközön vannak elmentve.",
+    deleteStudentAsk: "Törlöd {0} dallistáját és gyakorlási naplóját? A dalok a telefonon maradnak. Nem vonható vissza.",
     nameLabel: "Név",
     save: "Mentés",
     nameEmpty: "Előbb írj be egy nevet.",
@@ -5940,8 +6162,8 @@
       });
     }
     async get(store, key) {
-      const held3 = this.memory.get(`${store}/${key}`);
-      if (held3 !== void 0 || !this.db) return held3;
+      const held4 = this.memory.get(`${store}/${key}`);
+      if (held4 !== void 0 || !this.db) return held4;
       return this.run(store, "readonly", (s) => s.get(key)).catch(() => void 0);
     }
     /** Returns false when it could only be kept in memory. */
@@ -5963,8 +6185,8 @@
     }
     async songs() {
       const disk = await this.run("songs", "readonly", (s) => s.getAll()).catch(() => []) ?? [];
-      const held3 = [...this.memory].filter(([k]) => k.startsWith("songs/")).map(([, v]) => v);
-      const saved = [...disk.filter((s) => !held3.some((h2) => h2.id === s.id)), ...held3];
+      const held4 = [...this.memory].filter(([k]) => k.startsWith("songs/")).map(([, v]) => v);
+      const saved = [...disk.filter((s) => !held4.some((h2) => h2.id === s.id)), ...held4];
       return saved.sort((a, b) => a.added - b.added);
     }
     song = (id) => this.get("songs", id);
@@ -6010,24 +6232,24 @@
     delAlt = (id) => this.del("audio", `${id}#alt`);
     meta = async (id) => await this.get("fixes", id + META) ?? {};
     /** Read, change and write a song's meta in one step, so no change is lost. */
-    changeMeta(id, change) {
-      return this.update(id, change).then((r) => r.meta);
+    changeMeta(id, change2) {
+      return this.update(id, change2).then((r) => r.meta);
     }
     /**
      * The fixes and what is known about them, written together: either both are
      * on disk or both are held in memory. Returns false when only in memory.
      */
-    saveFixes(id, fixes, change) {
-      return this.update(id, change, fixes).then((r) => r.saved);
+    saveFixes(id, fixes, change2) {
+      return this.update(id, change2, fixes).then((r) => r.saved);
     }
-    update(id, change, fixes) {
+    update(id, change2, fixes) {
       const key = `fixes/${id}${META}`;
       const own = `fixes/${id}`;
       let meta;
       const inMemory = async () => {
         if (!meta) {
           const old = this.memory.get(key) ?? await this.run("fixes", "readonly", (s) => s.get(id + META)).catch(() => void 0);
-          meta = change(old ?? {});
+          meta = change2(old ?? {});
         }
         if (fixes !== void 0) this.memory.set(own, fixes);
         this.memory.set(key, meta);
@@ -6042,7 +6264,7 @@
           const store = tx.objectStore("fixes");
           const req = store.get(id + META);
           req.onsuccess = () => {
-            meta = change(this.memory.get(key) ?? req.result ?? {});
+            meta = change2(this.memory.get(key) ?? req.result ?? {});
             try {
               if (fixes !== void 0) store.put(fixes, id);
               store.put(meta, id + META);
@@ -6139,15 +6361,15 @@
 
   // src/ui/feedback.ts
   var timer = 0;
-  var held2 = 0;
+  var held3 = 0;
   var waiting = 0;
   function toast(text3, action, ms = 4500, important = false) {
     clearTimeout(waiting);
-    if (!important && !action && Date.now() < held2) {
-      waiting = window.setTimeout(() => toast(text3, action, ms), held2 - Date.now());
+    if (!important && !action && Date.now() < held3) {
+      waiting = window.setTimeout(() => toast(text3, action, ms), held3 - Date.now());
       return;
     }
-    held2 = important ? Date.now() + ms : 0;
+    held3 = important ? Date.now() + ms : 0;
     const box = $("toast");
     $("toastText").textContent = text3;
     const btn = $("toastBtn");
@@ -6164,7 +6386,7 @@
     if (ms) timer = window.setTimeout(hideToast, ms);
   }
   function hideToast() {
-    held2 = 0;
+    held3 = 0;
     clearTimeout(waiting);
     $("toast").hidden = true;
   }
@@ -6703,6 +6925,8 @@
     raf = 0;
     /** Music is playing here: on from the line, or a two bar loop after a ONE. */
     check = null;
+    /** Asked to play, not sounding yet: slowed sound is made first. */
+    waiting = false;
     pin;
     /** The line was put here on purpose, to the millisecond: ONE takes it as it is. */
     exact = false;
@@ -6950,7 +7174,7 @@
         }
       }
       if (live) this.draw();
-      else if (this.check && !st.playing) {
+      else if (this.check && !st.playing && !this.waiting) {
         this.check = null;
         this.render();
       }
@@ -7044,7 +7268,11 @@
       this.check = { a: this.view, b: map.duration };
       p.setLoop(null);
       p.seek(this.view);
-      void s.togglePlay().then(() => this.render());
+      this.waiting = true;
+      void s.togglePlay().finally(() => {
+        this.waiting = false;
+        this.render();
+      });
       this.render();
     }
     /** Two bars round and round, to check a ONE. */
@@ -7060,7 +7288,11 @@
       this.view = a;
       p.setLoop(this.check);
       p.seek(this.check.a);
-      void s.togglePlay().then(() => this.render());
+      this.waiting = true;
+      void s.togglePlay().finally(() => {
+        this.waiting = false;
+        this.render();
+      });
       this.render();
     }
     stopCheck() {
@@ -7282,20 +7514,6 @@
     }
   };
 
-  // src/ui/gift.ts
-  var page = window;
-  var welcome = () => page.XMAS ?? null;
-  var hasCommands = () => page.GROOVE_EDITION?.commands ?? true;
-  var edition = () => page.GROOVE_EDITION ?? null;
-  var afterWelcome = () => new Promise((resolve) => page.XMAS_Q ? page.XMAS_Q.push(resolve) : resolve());
-  var covered = () => !!document.querySelector("#xmg, #xm, #hello");
-  function tellBusy(busy) {
-    window.GROOVE_BUSY = busy;
-  }
-  function onLock(run2) {
-    addEventListener("xmas-lock", run2);
-  }
-
   // src/ui/practice.ts
   var PRESETS = [60, 75, 90, 100];
   var Practice = class {
@@ -7490,6 +7708,8 @@
       } else if (status.kind === "loading" || status.kind === "error") {
         title = status.kind === "loading" && status.demo ? t("demoTitle") : status.title;
       }
+      const student = this.hooks.student();
+      if (student) sub = [student, sub].filter(Boolean).join(" · ");
       setText($("songTitle"), title);
       setText($("stageTitle"), title);
       $("bStageSong").setAttribute("aria-label", t("chooseSong", title, sub));
@@ -7664,7 +7884,7 @@
       const barNow = barIndexOf(map, n);
       const barsUntil = (beat) => Math.max(1, barIndexOf(map, beat - 1) - barNow + 1);
       const nextPart = map.sections[i + 1];
-      const change = nextPart && (!inLoop || part.endBeat < L.to) ? nextPart : void 0;
+      const change2 = nextPart && (!inLoop || part.endBeat < L.to) ? nextPart : void 0;
       const silent = !!state?.playing && !!L && isSilentBar(map, loopTimes(map, L), state.pass, time, s.prefs.silentEvery);
       let line;
       let fill = false;
@@ -7672,9 +7892,9 @@
       if (counting) line = t("countingIn");
       else if (silent) line = t("yourClock");
       else if (!pos.bar) line = t("getReady");
-      else if (change) {
+      else if (change2) {
         const left = barsUntil(part.endBeat);
-        const to = shownName(change);
+        const to = shownName(change2);
         fill = left === 1 && !!state?.playing;
         soon = left <= 2;
         line = fill ? t("nextNow", to) : left === 1 ? t("nextInOne", to) : t("nextIn", to, left);
@@ -7817,8 +8037,8 @@
     loopControls() {
       const s = this.session;
       const map = s.song?.map;
-      const set = (change) => {
-        s.setPrefs(change);
+      const set = (change2) => {
+        s.setPrefs(change2);
         this.render();
       };
       const time = s.player?.state().t ?? 0;
@@ -7981,11 +8201,11 @@
       if (this.held) return;
       const s = this.session;
       const p = s.prefs;
-      const set = (change) => {
-        s.setPrefs(change);
+      const set = (change2) => {
+        s.setPrefs(change2);
         this.renderSettings();
       };
-      const onOff = (label, value, change) => seg(label, value, [[false, t("off")], [true, t("on")]], change);
+      const onOff = (label, value, change2) => seg(label, value, [[false, t("off")], [true, t("on")]], change2);
       const song = s.song;
       const map = song?.map;
       if (song && map?.found) this.meter = { bpb: map.bpb, two: map.bpb === 2 || mainMeter(song.analysis) === 2 };
@@ -7993,6 +8213,7 @@
       const meter = this.meter;
       rebuild(
         $("settingsBody"),
+        ...edition()?.help() ?? [],
         seg(t("language"), p.lang, [["en", "English"], ["hu", "Magyar"]], (lang2) => {
           setLang(lang2);
           set({ lang: lang2 });
@@ -8676,11 +8897,11 @@ Use "low" confidence and null values when you don't really know the song. Never 
       this.session = session;
       this.changed = changed;
       this.over = over;
-      session.on((change) => {
+      session.on((change2) => {
         if (!this.state || this.quiet) return;
-        if (change === "pass") this.pass();
-        else if (change === "song") this.end(false, true);
-        else if (change === "loop" || change === "state" || change === "map") this.check();
+        if (change2 === "pass") this.pass();
+        else if (change2 === "song") this.end(false, true);
+        else if (change2 === "loop" || change2 === "state" || change2 === "map") this.check();
       });
     }
     state = null;
@@ -9017,7 +9238,7 @@ Use "low" confidence and null values when you don't really know the song. Never 
       const o = JSON.parse(new TextDecoder().decode(bytes));
       const v = o?.v;
       if (!v || typeof v !== "object") return { error: "e_bad" };
-      const read2 = (key) => {
+      const read3 = (key) => {
         const s = v[key];
         if (typeof s !== "string" || s.length > MAXLEN) return null;
         try {
@@ -9028,12 +9249,12 @@ Use "low" confidence and null values when you don't really know the song. Never 
       };
       const progress = emptyProgress();
       if (prefix === "GLAB") {
-        progress.log = cleanLog(read2("gl2_log"));
-        progress.set = cleanSettings(read2("gl2_set"));
-        progress.climb = cleanBests(read2("gl2_climb"));
+        progress.log = cleanLog(read3("gl2_log"));
+        progress.set = cleanSettings(read3("gl2_set"));
+        progress.climb = cleanBests(read3("gl2_climb"));
       } else {
-        progress.log = cleanLog(read2("gl_log"));
-        const old = read2("gl_prefs");
+        progress.log = cleanLog(read3("gl_log"));
+        const old = read3("gl_prefs");
         if (old) {
           const upd = Number(o.t?.gl_prefs) || 1;
           progress.set = cleanSettings({ goal: old.goal, passes: old.n, target: old.target === 125 ? 110 : old.target, upd: Math.min(upd, Date.now()) });
@@ -9054,14 +9275,15 @@ Use "low" confidence and null values when you don't really know the song. Never 
     const [y, m, d] = key.split("-").map(Number);
     return new Date(y, m - 1, d).toLocaleDateString(locale(), { month: "short", day: "numeric", weekday: "short" });
   };
+  var byName = (list2) => [...list2].sort((a, b) => a.name.localeCompare(b.name, locale()));
   var minutes = (d) => Math.floor((d?.s ?? 0) / 60);
   var ProgressSheet = class {
     /** `untold`: the line about sharing has not been read yet. */
-    constructor(profiles, untold = () => false, read2 = () => {
+    constructor(profiles, untold = () => false, read3 = () => {
     }) {
       this.profiles = profiles;
       this.untold = untold;
-      this.read = read2;
+      this.read = read3;
       const d = this.dialog;
       d.addEventListener("close", () => {
         this.form = null;
@@ -9117,7 +9339,7 @@ Use "low" confidence and null values when you don't really know the song. Never 
     }
     who() {
       const p = this.profiles;
-      const list2 = p.list;
+      const list2 = hasStudents() ? byName(p.list) : p.list;
       const chip = (id, name, pic) => h(
         "button",
         { type: "button", class: "who", "data-k": `who-${id}`, "aria-pressed": String(p.id === id), onclick: () => (this.form = null, p.select(id), this.render()) },
@@ -9127,13 +9349,13 @@ Use "low" confidence and null values when you don't really know the song. Never 
       const chips = h(
         "div",
         { class: "whos", role: "group", "aria-label": t("who") },
-        ...p.id === ME || !list2.length ? [chip(ME, t("meName"), icon("person"))] : [],
+        ...p.id === ME || !list2.length || hasStudents() ? [chip(ME, t("meName"), icon("person"))] : [],
         ...list2.map((x) => chip(x.id, x.name, document.createTextNode(initial(x.name)))),
         h(
           "button",
           { type: "button", class: "who add", "data-k": "add", onclick: () => this.openForm(null) },
           h("i", { "aria-hidden": "true" }, icon("plus")),
-          h("span", {}, t("addName"))
+          h("span", {}, t(hasStudents() ? "addStudent" : "addName"))
         )
       );
       const out = [h("h3", { class: "first" }, t("who")), chips];
@@ -9152,7 +9374,7 @@ Use "low" confidence and null values when you don't really know the song. Never 
             h("button", { type: "button", class: "btn danger", "data-k": "delete", onclick: () => void this.remove(current) }, t("removeName"))
           )
         );
-        if (p.unnamedPractice)
+        if (p.unnamedPractice && !hasStudents())
           out.push(h("button", { type: "button", class: "btn", onclick: () => (p.takeUnnamed(), this.render()) }, t("takeUnnamed")));
       }
       if (this.error) out.push(h("p", { class: "note warn", role: "alert" }, t(this.error)));
@@ -9188,7 +9410,7 @@ Use "low" confidence and null values when you don't really know the song. Never 
     }
     async remove(profile) {
       const local = profile.local || this.profiles.world === "l";
-      if (!await ask(t(local ? "deleteLocalAsk" : "deleteProfileAsk", profile.name), "removeName", true)) return;
+      if (!await ask(t(hasStudents() ? "deleteStudentAsk" : local ? "deleteLocalAsk" : "deleteProfileAsk", profile.name), "removeName", true)) return;
       this.error = await this.profiles.remove(profile.id);
       this.render();
     }
@@ -10015,14 +10237,18 @@ Reply with JSON only: {"actions":[...],"reply":"short friendly confirmation in t
   // src/ui/songs.ts
   var size = (n) => n ? `${(n / 1048576).toFixed(1)} MB` : "";
   var SongsSheet = class {
-    constructor(session, list2, openCard) {
+    constructor(session, list2, openCard, profiles) {
       this.session = session;
       this.list = list2;
       this.openCard = openCard;
+      this.profiles = profiles;
       const d = this.dialog;
       d.addEventListener("close", () => {
         this.request++;
         this.showDrive(false);
+        this.choosing = this.naming = this.all = false;
+        this.error = "";
+        this.off = null;
       });
       const file = $("file");
       $("bAdd").onclick = () => {
@@ -10066,6 +10292,12 @@ Reply with JSON only: {"actions":[...],"reply":"short friendly confirmation in t
     request = 0;
     /** The song from another device whose file is being picked. */
     wanted = null;
+    /** Students: the names are open, a new one is being typed, every song is listed, and what was just taken off. */
+    choosing = false;
+    naming = false;
+    error = "";
+    all = false;
+    off = null;
     /** He asked for one song and another file came: say so. */
     check(known2, id) {
       if (known2 && id && id !== known2.id) toast(t("otherFile"), void 0, 8e3, true);
@@ -10099,7 +10331,9 @@ Reply with JSON only: {"actions":[...],"reply":"short friendly confirmation in t
       const s = this.session;
       const current = s.song?.record.id;
       const sub = (artist, duration) => [artist || t("unknownArtist"), duration ? formatTime(duration) : ""].filter(Boolean).join(" · ");
-      const trash = (id, title, here) => h("button", { type: "button", class: "btn icon", "aria-label": t("removeSong", title), onclick: () => void this.remove(id, title, here) }, icon("trash"));
+      const trash = (id, title, here2) => h("button", { type: "button", class: "btn icon", "aria-label": t("removeSong", title), onclick: () => void this.remove(id, title, here2) }, icon("trash"));
+      const student = hasStudents() ? this.profiles.current : null;
+      const mine = student && !this.all ? sets.songs(student.id) : null;
       const row = (id, title, subline, cover) => {
         const open = h(
           "button",
@@ -10110,13 +10344,23 @@ Reply with JSON only: {"actions":[...],"reply":"short friendly confirmation in t
             "aria-current": id === current ? "true" : void 0,
             onclick: () => {
               this.dialog.close();
-              if (id !== current || s.status.kind === "error") void s.open(id, true);
+              const joined = !!student && id !== DEMO_ID && sets.add(student.id, id);
+              const say = () => joined && s.song?.record.id === id && toast(t("joined", title, student.name), void 0, 5e3);
+              if (id !== current || s.status.kind === "error") void s.open(id, true).then(say);
+              else say();
             }
           },
           this.cover(id, title, cover),
           h("span", { class: "info" }, h("b", {}, title), h("small", {}, id === current ? `${t("nowPlaying")} · ${subline}` : subline))
         );
-        return h("li", {}, open, id !== DEMO_ID && trash(id, title, true));
+        const takeOff = () => h("button", { type: "button", class: "btn icon", "aria-label": t("takeOff", title), onclick: () => {
+          if (id === current) s.persistNow();
+          const back = sets.take(student.id, id);
+          this.off = { title, back: () => (back(), id === current && void s.open(id, true)) };
+          if (id === current) void s.open(sets.songs(student.id)[0] ?? DEMO_ID, true);
+          this.render();
+        } }, icon("close"));
+        return h("li", {}, open, id !== DEMO_ID && (mine ? takeOff() : trash(id, title, true)));
       };
       const away = (r) => {
         const pick = h(
@@ -10138,22 +10382,118 @@ Reply with JSON only: {"actions":[...],"reply":"short friendly confirmation in t
       };
       const list2 = $("songList");
       const focused = Array.from(list2.querySelectorAll("button")).indexOf(document.activeElement);
+      const here = s.songs.filter((r) => r.id !== DEMO_ID);
+      const shown = mine ? mine.map((id) => here.find((r) => r.id === id)).filter((r) => !!r) : here;
+      this.renderStudents(student?.id ?? null, student?.name ?? "", shown.length, here.length);
       list2.replaceChildren(
-        row(DEMO_ID, t("demoTitle"), t("demoArtist")),
-        ...s.songs.filter((r) => r.id !== DEMO_ID).map((r) => row(r.id, r.title, sub(r.artist, r.duration), r.cover)),
+        ...mine ? [] : [row(DEMO_ID, t("demoTitle"), t("demoArtist"))],
+        ...shown.map((r) => row(r.id, r.title, sub(r.artist, r.duration), r.cover)),
         ...this.list.elsewhere().map(away)
       );
       if (focused >= 0) list2.querySelectorAll("button")[focused]?.focus();
     }
+    /** Whose list this is, the names to choose from, and the way to every song. */
+    renderStudents(id, name, count, total) {
+      const box = $("whose");
+      box.hidden = !hasStudents();
+      if (box.hidden) return;
+      const p = this.profiles;
+      const again = (change2) => () => {
+        change2();
+        this.render();
+      };
+      const label = name ? t("songsOf", name) : t("everyone");
+      const letter = (n) => document.createTextNode([...n][0]?.toUpperCase() ?? "");
+      const chip = (to, text3, pic) => h(
+        "button",
+        {
+          type: "button",
+          class: "who",
+          "data-who": to,
+          "aria-pressed": String((id ?? ME) === to),
+          onclick: again(() => {
+            this.choosing = this.naming = this.all = false;
+            this.off = null;
+            p.select(to);
+          })
+        },
+        h("i", { "aria-hidden": "true" }, pic),
+        h("span", {}, text3)
+      );
+      const parts = [
+        h(
+          "button",
+          { type: "button", class: "btn wide whosebtn", id: "bWhose", "aria-expanded": String(this.choosing), onclick: again(() => (this.choosing = !this.choosing, this.naming = false, this.error = "")) },
+          icon("person"),
+          h("span", {}, h("small", {}, t("whoseSongs")), h("b", {}, label)),
+          icon("down")
+        )
+      ];
+      if (this.choosing) {
+        parts.push(
+          h(
+            "div",
+            { class: "whos", role: "group", "aria-label": t("whoseSongs") },
+            chip(ME, t("everyone"), icon("person")),
+            ...byName(p.list).map((x) => chip(x.id, x.name, letter(x.name))),
+            h("button", { type: "button", class: "who add", id: "bNewStudent", onclick: again(() => this.naming = true) }, h("i", { "aria-hidden": "true" }, icon("plus")), h("span", {}, t("addStudent")))
+          )
+        );
+        if (this.naming) parts.push(this.nameForm());
+        if (this.error) parts.push(h("p", { class: "note warn", role: "alert" }, t(this.error)));
+      }
+      const typed = box.querySelector("#studentName");
+      const value = typed?.value ?? "";
+      box.replaceChildren(...parts);
+      const input = box.querySelector("#studentName");
+      if (input) {
+        input.value = value;
+        input.focus();
+      }
+      const tabs = $("whoseTabs");
+      tabs.hidden = !name;
+      tabs.replaceChildren(
+        ...[[false, `${t("songsOf", name)} (${this.all ? sets.songs(id).length : count})`], [true, `${t("allSongs")} (${total})`]].map(
+          ([all, text3]) => h("button", { type: "button", "aria-pressed": String(this.all === all), "data-all": String(all), onclick: again(() => (this.all = all, this.off = null)) }, text3)
+        )
+      );
+      const none = $("noSongs");
+      none.hidden = !name || this.all || count > 0;
+      setText(none, t("noSongsYet"));
+      const off = $("takenOff");
+      off.hidden = !this.off;
+      if (this.off) {
+        const { title, back } = this.off;
+        off.replaceChildren(h("span", {}, t("takenOff", title)), h("button", { type: "button", class: "btn", onclick: again(() => (back(), this.off = null)) }, t("undo")));
+      }
+    }
+    nameForm() {
+      const input = h("input", { id: "studentName", class: "text", type: "text", maxlength: 20, autocomplete: "off", "aria-label": t("studentName"), placeholder: t("studentName") });
+      return h(
+        "form",
+        {
+          class: "row",
+          onsubmit: async (e) => {
+            e.preventDefault();
+            this.error = await this.profiles.add(input.value);
+            if (!this.error) this.choosing = this.naming = this.all = false;
+            this.render();
+          }
+        },
+        input,
+        h("button", { type: "submit", class: "btn primary" }, t("save"))
+      );
+    }
     renderStatic() {
+      const student = hasStudents() ? this.profiles.current : null;
       $("bDrive").hidden = !this.mcp;
       const about = $("bAbout");
       about.hidden = !this.session.song || this.session.song.record.id === DEMO_ID;
-      setText($("addHint"), t(this.list.sharing ? "addHintShared" : "addHint"));
+      setText($("addHint"), student ? t("addHintStudent", student.name) : t(this.list.sharing ? "addHintShared" : "addHint"));
     }
     async remove(id, title, here) {
       const shared = this.list.sharing;
-      if (!await ask(t(!here ? "removeElsewhereAsk" : shared ? "removeListAsk" : "removeAsk", title), "remove", true)) return;
+      if (!await ask(t(!here ? "removeElsewhereAsk" : shared ? "removeListAsk" : hasStudents() ? "removeAllAsk" : "removeAsk", title), "remove", true)) return;
       if (here) await this.session.remove(id);
       await this.list.remove(id);
       this.render();
@@ -10317,7 +10657,7 @@ Reply with JSON only: {"actions":[...],"reply":"short friendly confirmation in t
     const profiles = new Profiles(() => prefs.share, maySend);
     const songList = new SongList(session, store, maySend, () => songs.render());
     const card = new CardSheet(session, store, sync);
-    const songs = new SongsSheet(session, songList, () => void card.open());
+    const songs = new SongsSheet(session, songList, () => void card.open(), profiles);
     const shareLine = () => $("shareNote").hidden = !(hasDb && prefs.share && !told.get());
     const shareSettled = () => {
       told.set();
@@ -10334,6 +10674,7 @@ Reply with JSON only: {"actions":[...],"reply":"short friendly confirmation in t
     const climb = new ClimbUi(session, profiles, () => practice?.render());
     const say = new SaySheet(session, { identify: (q) => void card.open(q) });
     const practice = new Practice(session, {
+      student: () => hasStudents() ? profiles.current?.name ?? "" : "",
       openSongs: () => void songs.open(),
       openSections: () => sheets.openSections(),
       openSettings: () => sheets.openSettings(),
@@ -10349,8 +10690,8 @@ Reply with JSON only: {"actions":[...],"reply":"short friendly confirmation in t
     profiles.on(() => practice.render());
     let shownTheme = prefs.theme;
     let shownLang = prefs.lang;
-    session.on((change) => {
-      if (change === "prefs" && (prefs.theme !== shownTheme || prefs.lang !== shownLang)) {
+    session.on((change2) => {
+      if (change2 === "prefs" && (prefs.theme !== shownTheme || prefs.lang !== shownLang)) {
         shownTheme = prefs.theme;
         shownLang = prefs.lang;
         theme();
@@ -10359,31 +10700,33 @@ Reply with JSON only: {"actions":[...],"reply":"short friendly confirmation in t
         me.ring();
         climb.paint();
       }
-      if (change === "status" && session.status.kind === "loading") hideToast();
-      if (change === "pass") {
+      if (change2 === "status" && session.status.kind === "loading") hideToast();
+      if (change2 === "pass") {
         profiles.loopDone();
         return;
       }
-      if (change === "edit" || change === "list" || change === "renamed") {
+      if (change2 === "edit" || change2 === "list" || change2 === "renamed") {
         songs.render();
         return;
       }
-      if (change === "status") practice.status();
-      if (change === "state") {
+      if (change2 === "status") practice.status();
+      if (change2 === "state") {
         practice.refresh();
         return;
       }
       practice.render();
       if (fix.open) fix.render();
-      else if (change !== "status") {
+      else if (change2 !== "status") {
         sheets.render();
         songs.render();
         card.render();
       }
     });
-    session.onNotice(({ text: text3 }) => {
+    session.onNotice(({ text: text3, args = [] }) => {
       if (text3 === "continuing") toast(t("continuing"), { label: t("fromStart"), run: () => session.seek(0) });
       else if (text3 === "newUsed") toast(t("newUsed"), { label: t("undo"), run: () => void session.undo() }, 8e3);
+      else if (text3 === "adding") toast(t(text3, ...args), void 0, 2e4);
+      else if (text3 === "leftOut") toast(t(text3, ...args), void 0, 8e3, true);
       else toast(t(text3), void 0, text3 === "beatGuess" ? 6e3 : 4500, text3 !== "beatGuess");
     });
     document.addEventListener("visibilitychange", () => {
@@ -10474,7 +10817,7 @@ Reply with JSON only: {"actions":[...],"reply":"short friendly confirmation in t
     exposeTestHooks(session, fix, { profiles, songList, sync, climb });
     practice.layout();
     me.ring();
-    void profiles.start();
+    const known2 = profiles.start();
     void songs.prepare();
     if (hasCommands()) void say.prepare();
     void card.prepare();
@@ -10482,6 +10825,14 @@ Reply with JSON only: {"actions":[...],"reply":"short friendly confirmation in t
     tellBusy(() => !!session.player?.playing || session.status.kind === "loading" || session.status.kind === "analysing" || !document.hidden && (covered() || !!document.querySelector("dialog[open]")));
     await session.refreshList();
     await afterWelcome();
+    if (hasStudents()) {
+      await known2;
+      const who = () => profiles.id === ME ? null : profiles.id;
+      session.who = who();
+      sets.begin(session.who, session.songs.filter((s) => s.id !== DEMO_ID));
+      addEventListener("storage", (e) => e.key === "gl2_sets" && void session.refreshList().then(() => songs.render()));
+      profiles.on(() => void session.switchTo(who()));
+    }
     const last = lastSong.get();
     const opened = session.open(last ?? DEMO_ID, !!last);
     void songList.start();
