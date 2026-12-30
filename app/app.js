@@ -109,6 +109,71 @@
     }
   }
 
+  // src/audio/tones.ts
+  var SIZE = 1024;
+  var RATE = 5500;
+  async function tonesOf(channels, rate, pause) {
+    const step = Math.max(1, Math.round(rate / RATE));
+    const sr = rate / step;
+    const all = channels[0].length;
+    const x = new Float32Array(Math.floor(all / step));
+    const PIECE = 1 << 17;
+    for (let from = 0; from < x.length; from += PIECE) {
+      for (let i = from; i < Math.min(x.length, from + PIECE); i++) {
+        let sum = 0;
+        for (const c of channels) for (let k = 0; k < step; k++) sum += c[i * step + k];
+        x[i] = sum;
+      }
+      if (!await pause()) return null;
+    }
+    const hop = sr / 10;
+    const n = Math.max(0, Math.floor((x.length - SIZE) / hop) + 1);
+    const window2 = Float64Array.from({ length: SIZE }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / SIZE));
+    const cos = Float64Array.from({ length: SIZE / 2 }, (_, i) => Math.cos(2 * Math.PI * i / SIZE));
+    const sin = Float64Array.from({ length: SIZE / 2 }, (_, i) => -Math.sin(2 * Math.PI * i / SIZE));
+    const bits = Math.log2(SIZE);
+    const turned = Uint16Array.from({ length: SIZE }, (_, i) => {
+      let r = 0;
+      for (let b = 0; b < bits; b++) r |= (i >> b & 1) << bits - 1 - b;
+      return r;
+    });
+    const name = [];
+    for (let k = 1; k < SIZE / 2; k++) {
+      const f = k * sr / SIZE;
+      if (f >= 40 && f < 2e3) name.push([k, (Math.round(12 * Math.log2(f / 440)) % 12 + 12) % 12 + (f < 190 ? 0 : 12)]);
+    }
+    const re = new Float64Array(SIZE);
+    const im = new Float64Array(SIZE);
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const at = Math.round(i * hop);
+      im.fill(0);
+      for (let j = 0; j < SIZE; j++) re[turned[j]] = x[at + j] * window2[j];
+      for (let s = 2; s <= SIZE; s *= 2) {
+        const h2 = s / 2;
+        const st = SIZE / s;
+        for (let a = 0; a < SIZE; a += s)
+          for (let j = 0; j < h2; j++) {
+            const c = cos[j * st];
+            const d = sin[j * st];
+            const p = a + j;
+            const q = p + h2;
+            const tr = re[q] * c - im[q] * d;
+            const ti = re[q] * d + im[q] * c;
+            re[q] = re[p] - tr;
+            im[q] = im[p] - ti;
+            re[p] = re[p] + tr;
+            im[p] = im[p] + ti;
+          }
+      }
+      const v = new Float32Array(24);
+      for (const [k, c] of name) v[c] = v[c] + Math.hypot(re[k], im[k]);
+      out.push(v);
+      if (i % 60 === 59 && !await pause()) return null;
+    }
+    return out;
+  }
+
   // src/analysis/dsp.ts
   var PEAKS_PPS = 200;
   function twoTonePeaks(x, sr, pps = PEAKS_PPS) {
@@ -509,6 +574,68 @@
     }
     const close = apart(0.5);
     return close >= 12 && close > 2 * (apart(1) + apart(2)) ? 2 : null;
+  }
+  function inThrees(beats, hits, within) {
+    const n = beats.length;
+    if (n < 24) return beats;
+    const sound = (t2) => {
+      let most = 0;
+      for (let k = firstOnset(hits, t2 - 0.03); k < hits.length && hits[k].t <= t2 + 0.03; k++) most = Math.max(most, Math.sqrt(hits[k].strength) * (1 - Math.abs(hits[k].t - t2) / 0.045));
+      return most;
+    };
+    const third = [];
+    const half = [];
+    const even = [];
+    for (let i = 0; i + 2 < n; i++) {
+      const [x, y, z] = [beats[i], beats[i + 1], beats[i + 2]];
+      even.push(sound(x));
+      third.push((sound(x + (z - x) / 3) + sound(x + 2 * (z - x) / 3)) / 2);
+      half.push(Math.abs((y - x) / (z - y) - 1) < 0.15 ? sound(y) : 1);
+    }
+    const flag = new Array(third.length).fill(-1);
+    const W = 8;
+    for (let i = 0; i + 2 * W <= third.length; i++) {
+      let t2 = 0;
+      let h2 = 0;
+      let e = 0;
+      for (let k = 0; k < W; k++) {
+        t2 += third[i + 2 * k];
+        h2 += half[i + 2 * k];
+        e += even[i + 2 * k];
+      }
+      if (t2 > 0.25 * W && t2 > 2 * h2 && t2 > 0.35 * e) for (let k = 0; k < W; k++) flag[i + 2 * k] = i & 1;
+    }
+    if (within) {
+      const step = (i) => beats[i + 1] - beats[i];
+      const sure = flag.map((f, i) => f >= 0 ? step(i) : 0).filter((g) => g > 0).sort((p, q) => p - q);
+      const usual = sure[sure.length >> 1];
+      const spread = (dir) => {
+        for (let i = dir > 0 ? 0 : flag.length - 1; i >= 0 && i < flag.length; i += dir) {
+          const k = i + 2 * dir;
+          if (flag[i] < 0 || k < 0 || k >= flag.length || flag[k] >= 0 || flag[k - dir] >= 0) continue;
+          if (beats[k] < within[0] - 0.05 || beats[k + 2] > within[1] + 0.05) continue;
+          if ([k, k + 1].every((x) => Math.abs(step(x) / usual - 1) < 0.08)) flag[k] = k & 1;
+        }
+      };
+      if (usual && sure.length >= W) spread(1), spread(-1);
+    }
+    const out = [];
+    for (let i = 0; i < n; ) {
+      let k = i;
+      while (k < flag.length && flag[k] === (i & 1) && k + 2 < n) k += 2;
+      const pairs = k - i >> 1;
+      if (pairs >= W) {
+        const use = pairs - pairs % 2;
+        const eighth = [];
+        for (let q = 0; q < use; q++) {
+          const [x, z] = [beats[i + 2 * q], beats[i + 2 * q + 2]];
+          eighth.push(x, x + (z - x) / 3, x + 2 * (z - x) / 3);
+        }
+        out.push(...eighth.filter((_, q) => q % 2 === 0));
+        i += 2 * use;
+      } else out.push(beats[i++]);
+    }
+    return out.length === n ? beats : out;
   }
 
   // src/beatmap/local.ts
@@ -1044,8 +1171,8 @@
     }
     return 2;
   }
-  function pulses(base, hits, s) {
-    const b = base.beats;
+  function pulses(base, hits, s, trusted) {
+    const b = trusted && s.band && (s.unit === 8 && s.top % 3 === 0 || s.unit === 4 && s.top === 3) ? inThrees(base.beats, hits, [s.a, s.b]) : base.beats;
     const gaps = b.slice(1).map((t2, i) => t2 - b[i]);
     const around = (i) => median2(gaps.slice(Math.max(0, i - 10), i + 11)) || 0.5;
     let from = 0;
@@ -1053,8 +1180,8 @@
     let to = from;
     while (to + 1 < b.length && b[to + 1] < s.b + 0.5 * around(to)) to++;
     const q = median2(gaps.slice(from, Math.max(from + 6, to))) || around(from);
-    const heard = base.bars.filter((x) => x.beat >= base.first + from && x.beat <= base.first + to);
-    const already = s.top % 3 === 0 && heard.length > 0 && heard.filter((x) => !x.unit && x.bpb % 3 === 0 && x.bpb > 3).length > heard.length / 2;
+    const heard = base.bars.filter((x) => timeOfBeat(base, x.beat) >= b[from] - 0.01 && timeOfBeat(base, x.beat) <= b[to] + 0.01);
+    const already = b === base.beats && s.top % 3 === 0 && heard.length > 0 && heard.filter((x) => !x.unit && x.bpb % 3 === 0 && x.bpb > 3).length > heard.length / 2;
     const per = s.unit === 8 && !already ? eighthsPerBeat(s.top, b.slice(from, to + 1), median2(gaps), hits) : 1;
     const times = [];
     const steady = (i) => Math.abs(gaps[i] / around(i) - 1) < 0.12;
@@ -1122,21 +1249,21 @@
       const step = (i) => Math.min(base.beats[i + 1] - base.beats[i] || Infinity, base.beats[i] - base.beats[i - 1] || Infinity);
       const start2 = beats.length;
       let by = 0;
-      let settled = !line;
+      let settled2 = !line;
       const one = held5(from, to);
       const toBar = (n) => {
         const near = base.bars.reduce((d, b) => Math.abs(b.beat - n) < Math.abs(d) ? b.beat - n : d, Infinity);
         return Math.abs(near) < Infinity ? near : 0;
       };
       if (one !== void 0) {
-        settled = true;
+        settled2 = true;
         by = toBar(base.first + closest(base.beats, one));
       }
       base.beats.forEach((t2, i) => {
         if (t2 < from - 0.35 * step(i) || t2 > to - 0.5 * step(i)) return;
         const n = base.first + i;
-        if (!settled) {
-          settled = true;
+        if (!settled2) {
+          settled2 = true;
           by = toBar(n);
         }
         const bar = base.bars.find((b) => b.beat - by === n);
@@ -1150,7 +1277,7 @@
     for (const s of fixes.meters) {
       if (s.a > at + 0.05) copy(at, s.a, at > -Infinity);
       region++;
-      const { times, per } = pulses(base, hits, s);
+      const { times, per } = pulses(base, hits, s, followsTempo(a));
       const groups = s.groups ?? usualGroups(s);
       const one = held5(s.a, s.b);
       const off = one === void 0 ? 0 : closest(times, one) % s.top;
@@ -1243,7 +1370,7 @@
         return false;
       });
     }
-    if (sig) list2.push({ a: round(from), b: round(to), top: sig.top, unit: sig.unit, ...sig.groups ? { groups: sig.groups } : {} });
+    if (sig) list2.push({ a: round(from), b: round(to), top: sig.top, unit: sig.unit, ...sig.groups ? { groups: sig.groups } : {}, band: true });
     list2.sort((x, y) => x.a - y.a);
     const under = fixes.meters ? fixes.under : ground(fixes);
     if (mark && range) before = startsAt(before, range.a);
@@ -3521,7 +3648,7 @@
     if (deep && Array.isArray(f.meters)) {
       const list2 = f.meters.filter((m) => m && time(m.a) && time(m.b) && m.b > m.a && top(m.top) && (m.unit === 4 || m.unit === 8)).slice(0, 80).map((m) => {
         const groups = Array.isArray(m.groups) && m.groups.every(top) && m.groups.reduce((x, y) => x + y, 0) === m.top ? m.groups : void 0;
-        return { a: m.a, b: m.b, top: m.top, unit: m.unit, ...groups ? { groups } : {} };
+        return { a: m.a, b: m.b, top: m.top, unit: m.unit, ...groups ? { groups } : {}, ...m.band === true ? { band: true } : {} };
       }).sort((x, y) => x.a - y.a);
       if (list2.length && list2.every((m, i) => !i || m.a >= list2[i - 1].b - 0.05)) {
         fixes.meters = list2;
@@ -4277,6 +4404,16 @@
       }
       return player;
     }
+    /** The notes of the open song, worked out between other things; null when it has gone meanwhile. */
+    async tones(still) {
+      const buffer = this.buffer;
+      if (!buffer) return null;
+      const channels = Array.from({ length: Math.min(2, buffer.numberOfChannels) }, (_, c) => buffer.getChannelData(c));
+      return tonesOf(channels, buffer.sampleRate, async () => {
+        await new Promise((go) => setTimeout(go, this.player?.playing ? 30 : 4));
+        return still() && this.buffer === buffer;
+      });
+    }
     mono(buffer, token) {
       return (async () => {
         const n = buffer.length;
@@ -4645,6 +4782,8 @@
       const buffer = this.buffer;
       if (!s || !buffer) return;
       running.reset();
+      await this.store.changeMeta(s.record.id, ({ heard: _, sigTold: _told, ...m }) => m);
+      if (this.song !== s || this.buffer !== buffer) return;
       const token = ++this.token;
       this.job?.cancel();
       delete s.trouble;
@@ -6043,10 +6182,10 @@
     meterHeard: "As detected",
     meterUneven: 'The part is not a whole number of {0} bars. If the count is off, its start or end may be somewhere else: try "From here on".',
     meterSounds: "Sounds like {0}.",
+    meterTook: "Done. The click and the counting follow it now.",
     meterUsed: "Done. If the 1 is not in the right place, correct it in Fix beat.",
     meterNote: "The tempo is the recording's own, so it is only shown here. To correct it, use Fix beat.",
     meterMaybe: "This song sounds like {0}.",
-    meterLook: "Look",
     meterOpen: "Time signature {0}. Change it.",
     barsCount: "{0} bars",
     demo2Title: "Demo: changing time",
@@ -6498,10 +6637,10 @@
     meterHeard: "Ahogy az app találta",
     meterUneven: "Ez a rész nem egész számú {0} ütem. Ha elcsúszik a számolás, lehet, hogy máshol kezdődik vagy végződik: próbáld az „Innentől végig” gombot.",
     meterSounds: "Ez inkább ilyennek hangzik: {0}.",
+    meterTook: "Kész. A számláló és a metronóm már ezt követi.",
     meterUsed: "Kész. Ha az egy nem jó helyen van, a Ritmus igazításában teheted a helyére.",
     meterNote: "A tempó a felvételé, ezért itt csak látszik. Javítani a Ritmus igazításában lehet.",
     meterMaybe: "Ez a dal ilyennek hangzik: {0}.",
-    meterLook: "Megnézem",
     meterOpen: "Ütemmutató: {0}. Módosítás.",
     barsCount: "{0} ütem",
     demo2Title: "Demó: változó ütem",
@@ -7095,9 +7234,9 @@
     { n: 5, sig: { top: 5, unit: 8 }, cost: 6 },
     { n: 14, sig: { top: 7, unit: 4 }, cost: 7 }
   ];
-  var TUNING = { change: 6, accent: 0.6, line: 0.35, start: 1, crash: 0 };
+  var TUNING = { change: 10, accent: 0.6, line: 0.35, start: 1, crash: 0, two: 0.5, four: 0, tone: 2, jump: 4, least: 0.4, edge: 0.7, drums: -0.06 };
   function eighths(a) {
-    const b = a.beats;
+    const b = inThrees(a.beats, clearHits(a));
     if (b.length < 24) return null;
     const gaps = b.slice(1).map((t2, i) => t2 - b[i]);
     const around = (i) => median5(gaps.slice(Math.max(0, i - 12), i + 13));
@@ -7117,7 +7256,18 @@
       i = j;
     }
     times.push(b[b.length - 1]);
-    return { times, q: median5(gaps) };
+    const threes = /* @__PURE__ */ new Set();
+    if (b !== a.beats) {
+      const own = new Set(a.beats);
+      let last = -9;
+      times.forEach((t2, i) => {
+        if (own.has(t2)) {
+          if (i - last > 2) for (let k = last; k < i; k++) threes.add(k);
+          last = i;
+        }
+      });
+    }
+    return { times, q: median5(gaps), threes };
   }
   function sounds(a, times) {
     const hits = clearHits(a);
@@ -7132,7 +7282,31 @@
       return [Math.sqrt(low), Math.sqrt(high)];
     });
   }
-  function hearMeters(a, tune = TUNING) {
+  function notes(tones, times) {
+    const rows = times.map((t2, i) => {
+      const from = Math.max(0, Math.round((t2 - 0.1) * 10));
+      const to = Math.max(from + 1, Math.round(((times[i + 1] ?? t2 + 0.25) - 0.1) * 10));
+      const v = new Array(24).fill(0);
+      for (let k = from; k < to && k < tones.length; k++) for (let c = 0; c < 24; c++) v[c] += tones[k][c];
+      return v;
+    });
+    const unit = (v) => {
+      for (const at of [0, 12]) {
+        let sum = 0;
+        for (let c = at; c < at + 12; c++) sum += v[c] * v[c];
+        const n = Math.sqrt(sum) || 1;
+        for (let c = at; c < at + 12; c++) v[c] /= n;
+      }
+    };
+    rows.forEach(unit);
+    const mean = new Array(24).fill(0);
+    for (const v of rows) v.forEach((x, c) => mean[c] += x / rows.length);
+    for (const v of rows) v.forEach((x, c) => v[c] = x - mean[c]);
+    rows.forEach(unit);
+    return rows;
+  }
+  function hearMeters(a, tune = TUNING, tones) {
+    if (!followsTempo(a)) return [];
     const grid = eighths(a);
     if (!grid || grid.q < 0.3 || grid.q > 1.05) return [];
     const { times } = grid;
@@ -7147,12 +7321,53 @@
       const far = Math.abs(x[0] - y[0]) + Math.abs(x[1] - y[1]);
       return { sim: 1 - far / Math.max(most, 0.5 * loud), weight: Math.min(1, most / loud) };
     };
+    const pitch = tones?.length && tune.tone ? notes(tones, times) : null;
+    const inThree = [];
+    if (pitch) {
+      const lead = times.map((_, i) => {
+        const x = like(i, i + 6);
+        const y = like(i, i + 8);
+        return x && y ? x.sim * x.weight - y.sim * y.weight : 0;
+      });
+      let sum = 0;
+      for (let i = -24; i < N; i++) {
+        sum += lead[i + 24] ?? 0;
+        sum -= lead[i - 25] ?? 0;
+        if (i >= 0) inThree.push(sum > 49 * tune.drums);
+      }
+    }
+    const round2 = (i, dir, n) => {
+      let most = -1;
+      for (const k2 of [1, 2, 3, 4]) {
+        if (k2 === 3 && (n !== 8 || inThree[i]) || n === 6 && k2 === 4 && !inThree[i]) continue;
+        const x = pitch[i];
+        const y = pitch[i + dir * n * k2];
+        if (!x || !y) continue;
+        let dot = 0;
+        for (let c = 0; c < 24; c++) dot += x[c] * y[c];
+        most = Math.max(most, dot * 0.5);
+      }
+      return Math.max(0, most);
+    };
     const L = LENGTHS.length;
     const before = [];
     const after = [];
     for (const [out2, dir] of [[before, -1], [after, 1]]) {
       for (let i = 0; i < N; i++) {
-        const got = LENGTHS.map(({ n }) => like(i, i + dir * n));
+        const got = LENGTHS.map(({ n }) => {
+          const one = like(i, i + dir * n);
+          if (!one) return null;
+          let sim = one.sim * one.weight;
+          let sum = 1;
+          for (const [k2, w] of [[2, tune.two], [4, tune.four]]) {
+            const far = w ? like(i, i + dir * n * k2) : null;
+            if (far) {
+              sim += w * far.sim * far.weight;
+              sum += w;
+            }
+          }
+          return { sim: sim / sum + (pitch ? tune.tone * round2(i, dir, n) : 0), weight: 1 };
+        });
         const known3 = got.filter((g) => !!g);
         const mean = known3.reduce((s, g) => s + g.sim * g.weight, 0) / Math.max(1, known3.length);
         out2.push(got.map((g) => g ? g.sim * g.weight - mean : 0));
@@ -7169,6 +7384,8 @@
     const highMean = v.reduce((s, x) => s + x[1], 0) / N || 1;
     const lowMean = v.reduce((s, x) => s + x[0], 0) / N || 1;
     const first = (i) => tune.accent * Math.min(2, v[i][0] / lowMean - 1) + tune.crash * Math.min(2, v[i][1] / highMean - 1) + (lines.has(i) ? tune.line : 0) + (starts.has(i) ? tune.start : 0);
+    const jumps = /* @__PURE__ */ new Set();
+    for (let i = 12; i + 12 < N; i++) if (Math.abs(Math.log((times[i + 12] - times[i]) / (times[i] - times[i - 12]))) > 0.18) for (let k2 = -2; k2 <= 2; k2++) jumps.add(i + k2);
     const states = [];
     const at = {};
     for (let l = 0; l < L; l++)
@@ -7205,7 +7422,7 @@
         else if (!s.fresh) from2 = ends[s.l];
         else {
           from2 = end;
-          cost = tune.change + LENGTHS[s.l].cost;
+          cost = (jumps.has(i) ? tune.jump : tune.change) + LENGTHS[s.l].cost;
           if (states[from2].l === s.l) return;
         }
         const x = score[from2] - cost;
@@ -7222,6 +7439,20 @@
       path[i] = k;
       if (i) k = back[i * S + k];
     }
+    const inTwo = (x, y) => {
+      const same = (k2) => {
+        let sum = 0;
+        let n = 0;
+        for (let j = x; j + k2 < y; j++) {
+          const g = like(j, j + k2);
+          if (g) sum += g.sim * g.weight, n++;
+        }
+        return n ? sum / n : 0;
+      };
+      let swapped = 0;
+      for (let j = x; j + 1 < y; j++) if (grid.threes.has(j)) swapped++;
+      return swapped > 0.5 * (y - x) || same(3) - (same(2) + same(4)) / 2 > 0.04;
+    };
     const out = [];
     let from = 0;
     for (let i = 1; i <= N; i++) {
@@ -7232,26 +7463,48 @@
       let gain = 0;
       for (let j = from; j < i; j++) gain += emit(j, states[path[j]]);
       const bars = (i - from) / LENGTHS[l].n;
-      out.push({ ...LENGTHS[l].sig, a: times[one] ?? times[from], b: i < N ? times[i] : a.duration, conf: Math.max(0, Math.min(1, gain / Math.max(1, bars) / 3)) });
+      const sig = LENGTHS[l].n === 6 && inTwo(from, i) ? { top: 6, unit: 8 } : LENGTHS[l].sig;
+      out.push({ ...sig, a: times[one] ?? times[from], b: i < N ? times[i] : a.duration, conf: Math.max(0, Math.min(1, gain / Math.max(1, bars) / 3)) });
       from = i;
     }
     return out;
   }
+  function settled(list2, tune = TUNING) {
+    const out = list2.map((x) => ({ ...x }));
+    for (; ; ) {
+      let worst = -1;
+      out.forEach((x, i) => {
+        const end = (i === 0 || i === out.length - 1) && x.b - x.a < 25;
+        if (out.length > 1 && (x.b - x.a < 5 || x.conf < (end ? tune.edge : tune.least)) && (worst < 0 || x.conf < out[worst].conf)) worst = i;
+      });
+      if (worst < 0) break;
+      const [gone] = out.splice(worst, 1);
+      if (worst > 0) out[worst - 1].b = gone.b;
+    }
+    return out;
+  }
+  var long = (s) => s.unit === 4 ? 2 * s.top : s.top;
   var known2 = /* @__PURE__ */ new WeakMap();
+  function heardWith(a, tones) {
+    const list2 = settled(hearMeters(a, TUNING, tones));
+    known2.set(a, list2);
+    return list2;
+  }
+  var heardBefore = (a, list2) => void known2.set(a, list2);
   function suggestion(a, m, f) {
     if (!m.found || f.meters || f.bpb !== void 0 || f.factor !== 1 || f.period !== void 0) return null;
     let list2 = known2.get(a);
-    if (!list2) known2.set(a, list2 = hearMeters(a));
+    if (!list2) known2.set(a, list2 = settled(hearMeters(a)));
     const length = list2.reduce((s, x) => s + x.b - x.a, 0);
     const sure = list2.reduce((s, x) => s + x.conf * (x.b - x.a), 0) / Math.max(1, length);
-    if (!list2.length || sure < 0.4 || list2.some((x) => x.conf < 0.2)) return null;
+    if (!list2.length || sure < 0.5) return null;
     let off = 0;
     let n = 0;
     for (let t2 = 1; t2 < m.duration - 1; t2 += 0.5) {
       const x = list2.find((s) => t2 >= s.a && t2 < s.b) ?? list2[0];
       const now = sigAt(m, beatAt(m, t2));
       n++;
-      if (x.top !== now.top || x.unit !== now.unit) off++;
+      if (long(x) !== long(now)) off++;
     }
     return off > 0.08 * n ? list2 : null;
   }
@@ -7383,6 +7636,9 @@
     message = "";
     get dialog() {
       return $("dMeter");
+    }
+    get isOpen() {
+      return this.dialog.open;
     }
     get time() {
       return this.session.player?.state().t ?? 0;
@@ -7596,7 +7852,12 @@
   function heardFixes(a, fixes, list2) {
     if (list2.length === 1 && list2[0].unit === 4) return setSignature(a, fixes, { top: list2[0].top, unit: 4 });
     let out = fixes;
-    for (const x of list2) out = setSignature(a, out, { top: x.top, unit: x.unit }, { a: x.a, b: a.duration }, true);
+    const start2 = a.beats[0] ?? 0;
+    list2.forEach((x, i) => {
+      const early = i === 0 && x.a > start2 + 0.05 && x.a < start2 + 4;
+      out = setSignature(a, out, { top: x.top, unit: x.unit }, { a: early ? start2 : x.a, b: a.duration }, true);
+      if (early && out.meters) out = { ...out, lines: [Math.round(x.a * 1e3) / 1e3] };
+    });
     return out;
   }
   var partSigs = (map, from, to) => sigsIn(map, from, to).map(sigText).join(" ");
@@ -10693,13 +10954,13 @@ Use "low" confidence and null values when you don't really know the song. Never 
     };
     const d = dictation;
     if (d) {
-      let settled = "";
+      let settled2 = "";
       const offs = [
-        d.onPartial((e) => !over && e.text && hooks.text(`${settled}${e.text}`.trim(), false)),
+        d.onPartial((e) => !over && e.text && hooks.text(`${settled2}${e.text}`.trim(), false)),
         d.onFinal((e) => {
           if (over) return;
-          settled += e.text;
-          hooks.text(settled.trim(), true);
+          settled2 += e.text;
+          hooks.text(settled2.trim(), true);
         }),
         d.onState((e) => {
           if (e.state !== "idle") return;
@@ -11817,18 +12078,57 @@ Reply with JSON only: {"actions":[...],"reply":"short friendly confirmation in t
         card.render();
       }
     });
+    const HEARD = 2;
     let asked2 = "";
+    let heardIn = null;
+    let offered = null;
     const soundsLike = async () => {
       const song = session.song;
-      if (!song || session.status.kind !== "ready" || isDemo(song.record.id) || asked2 === song.record.id) return;
-      const idea = suggestion(song.analysis, song.map, song.fixes);
-      if (!idea) return;
-      asked2 = song.record.id;
-      if ((await store.meta(asked2)).sigTold) return;
-      await store.changeMeta(asked2, (m) => ({ ...m, sigTold: true }));
-      if (session.song === song) toast(t("meterMaybe", heardText(idea)), { label: t("meterLook"), run: () => meter.open() }, 12e3);
+      if (!song || session.status.kind !== "ready" || isDemo(song.record.id) || heardIn === song.analysis) return;
+      const id = song.record.id;
+      const { analysis } = song;
+      asked2 = id;
+      heardIn = analysis;
+      const still = () => session.song?.record.id === id && session.song.analysis === analysis;
+      const meta = await store.meta(id);
+      const of = `${HEARD}:${analysis.version}:${analysis.beats.length}`;
+      if (meta.heard?.of === of) heardBefore(analysis, meta.heard.list);
+      else {
+        const tones = await session.tones(still);
+        if (!still()) {
+          if (heardIn === analysis) heardIn = null;
+          return;
+        }
+        if (tones) {
+          const list2 = heardWith(analysis, tones);
+          await store.changeMeta(id, (m) => ({ ...m, heard: { of, list: list2 } }));
+        }
+      }
+      if (!still()) return;
+      if (meter.isOpen) meter.render();
+      const now = () => still() ? suggestion(analysis, session.song.map, session.song.fixes) : null;
+      const idea = now();
+      if (!idea || (await store.meta(id)).sigTold) return;
+      await store.changeMeta(id, (m) => ({ ...m, sigTold: true }));
+      if (!now()) return;
+      offered = () => !!now();
+      toast(t("meterMaybe", heardText(idea)), {
+        label: t("offerUse"),
+        run: () => {
+          offered = null;
+          if (!now()) return;
+          session.setFixes(heardFixes(analysis, session.song.fixes, idea));
+          toast(t("meterTook"), { label: t("undo"), run: () => void session.undo() }, 1e4);
+        }
+      }, 15e3);
     };
-    session.on((change2) => change2 === "status" && void soundsLike());
+    session.on(() => {
+      if (offered && !offered()) {
+        offered = null;
+        if ($("toastText").textContent.startsWith(t("meterMaybe", "").slice(0, 8))) hideToast();
+      }
+      void soundsLike();
+    });
     session.onNotice(({ text: text3, args = [] }) => {
       if (text3 === "beatGuess" && asked2 === session.song?.record.id) return;
       if (text3 === "continuing") toast(t("continuing"), { label: t("fromStart"), run: () => session.seek(0) });
